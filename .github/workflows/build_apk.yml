@@ -1,206 +1,77 @@
-name: Build APK
+name: Build Android APK
 
 on:
-  push:
-    branches: ["main"]
   workflow_dispatch:
+    inputs:
+      project_zip:
+        description: 'اسم أرشيف المشروع داخل المستودع (اختياري)'
+        required: false
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - '**'
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract ZIP Project
+      - name: Extract uploaded Flutter ZIP when needed
+        shell: bash
         run: |
-          ZIP="muslim_adhkar-modified (1).zip"
-
-          if [ ! -f "$ZIP" ]; then
-            echo "ERROR: ZIP file '$ZIP' not found"
-            ls -lah
-            exit 1
+          set -euo pipefail
+          if [[ ! -f pubspec.yaml ]]; then
+            ZIP_FILE="${{ inputs.project_zip }}"
+            if [[ -z "$ZIP_FILE" ]]; then
+              ZIP_FILE="$(find . -maxdepth 2 -type f -iname '*.zip' -not -path './.git/*' | sort | head -n 1)"
+            fi
+            [[ -n "$ZIP_FILE" && -f "$ZIP_FILE" ]] || { echo 'لم يوجد pubspec.yaml أو ملف ZIP للمشروع.'; exit 1; }
+            mkdir -p "$RUNNER_TEMP/project"
+            unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/project"
+            ROOT="$(find "$RUNNER_TEMP/project" -name pubspec.yaml -printf '%h\n' | head -n 1)"
+            [[ -n "$ROOT" ]] || { echo 'الأرشيف لا يحتوي مشروع Flutter (pubspec.yaml).'; exit 1; }
+            cp -a "$ROOT"/. .
           fi
+          test -f pubspec.yaml
+          test -f android/app/build.gradle.kts -o -f android/app/build.gradle
 
-          unzip -oq "$ZIP" -x ".github/*"
-          echo "Extracted $ZIP successfully"
-
-      - name: Update Android & Overlay Configuration
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          # 1. Gradle wrapper
-          p1 = Path("android/gradle/wrapper/gradle-wrapper.properties")
-          if p1.exists():
-              t1 = p1.read_text(encoding="utf-8")
-              t1 = re.sub(r'gradle-[0-9.]+-(all|bin)\.zip', 'gradle-9.5.0-all.zip', t1)
-              p1.write_text(t1, encoding="utf-8")
-
-          # 2. settings.gradle.kts (AGP & Kotlin)
-          p2 = Path("android/settings.gradle.kts")
-          if p2.exists():
-              t2 = p2.read_text(encoding="utf-8")
-              t2 = re.sub(r'(id\("com\.android\.application"\)\s+version\s+")([^"]+)(")', r'\g<1>9.3.1\3', t2)
-              t2 = re.sub(r'(id\("(?:org\.jetbrains\.kotlin\.android|kotlin-android)"\)\s+version\s+")([^"]+)(")', r'\g<1>2.4.20\3', t2)
-              t2 = t2.replace("8.5.2", "9.3.1").replace("1.9.24", "2.4.20")
-              p2.write_text(t2, encoding="utf-8")
-
-          # 3. gradle.properties
-          p_props = Path("android/gradle.properties")
-          props_lines = p_props.read_text(encoding="utf-8").splitlines() if p_props.exists() else []
-          desired = {
-              "org.gradle.jvmargs": "-Xmx8G -XX:MaxMetaspaceSize=4G -XX:ReservedCodeCacheSize=512m -XX:+HeapDumpOnOutOfMemoryError",
-              "android.useAndroidX": "true",
-              "android.newDsl": "false",
-              "android.builtInKotlin": "false",
-          }
-          for k, v in desired.items():
-              props_lines = [line for line in props_lines if not line.startswith(k + "=")]
-              props_lines.append(f"{k}={v}")
-          p_props.write_text("\n".join(props_lines) + "\n", encoding="utf-8")
-
-          # 4. app/build.gradle.kts -> force compileSdk = 36 and targetSdk = 36
-          p3 = Path("android/app/build.gradle.kts")
-          if p3.exists():
-              t3 = p3.read_text(encoding="utf-8")
-              t3 = re.sub(r'^\s*id\("kotlin-android"\)\s*\n', '', t3, flags=re.MULTILINE)
-              t3 = re.sub(
-                  r'(compileSdk\s*=?\s*)(\d+|flutter\.compileSdkVersion|flutter\.compileSdkVersion\(\))',
-                  r'\g<1>36',
-                  t3
-              )
-              t3 = re.sub(
-                  r'(targetSdk\s*=?\s*)(\d+|flutter\.targetSdkVersion|flutter\.targetSdkVersion\(\))',
-                  r'\g<1>36',
-                  t3
-              )
-              t3 = re.sub(
-                  r'(?s)\n?\s*kotlinOptions\s*\{\s*jvmTarget\s*=\s*"17"\s*\}\s*',
-                  '\n',
-                  t3
-              )
-              if "compilerOptions" not in t3:
-                  t3 += (
-                      "\nkotlin {\n"
-                      "    compilerOptions {\n"
-                      "        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17\n"
-                      "    }\n"
-                      "}\n"
-                  )
-              p3.write_text(t3, encoding="utf-8")
-
-          # 5. Clean any broken afterEvaluate block in android/build.gradle.kts and configure library compileSdk safely
-          p_root_gradle = Path("android/build.gradle.kts")
-          if p_root_gradle.exists():
-              tr = p_root_gradle.read_text(encoding="utf-8")
-              tr = re.sub(
-                  r'(?s)\nsubprojects\s*\{\s*afterEvaluate\s*\{.*?\n\}\n',
-                  '\n',
-                  tr
-              )
-              safe_sub_block = (
-                  "\nsubprojects {\n"
-                  "    plugins.withId(\"com.android.library\") {\n"
-                  "        val ext = extensions.findByName(\"android\")\n"
-                  "        if (ext != null) {\n"
-                  "            try {\n"
-                  "                val m = ext.javaClass.getMethod(\"setCompileSdk\", Integer.TYPE)\n"
-                  "                m.invoke(ext, 36)\n"
-                  "            } catch (_: Exception) {}\n"
-                  "        }\n"
-                  "    }\n"
-                  "}\n"
-              )
-              if "plugins.withId(\"com.android.library\")" not in tr:
-                  tr = tr + safe_sub_block
-              p_root_gradle.write_text(tr, encoding="utf-8")
-
-          # 6. Fix Package casing in Kotlin files if present
-          for kt_path in Path("android/app/src/main/kotlin").rglob("*.kt"):
-              raw_kt = kt_path.read_text(encoding="utf-8")
-              if raw_kt.startswith("Package "):
-                  kt_path.write_text("package " + raw_kt[len("Package "):], encoding="utf-8")
-
-          # 7. Patch DhikrOverlayService.kt for left/right placement and safe vertical/horizontal bounds
-          svc_path = Path("android/app/src/main/kotlin/com/example/muslim_adhkar/DhikrOverlayService.kt")
-          if svc_path.exists():
-              s = svc_path.read_text(encoding="utf-8")
-              s = s.replace(
-                  'val placement = intent.getStringExtra("placement") ?: "جانب الشاشة"',
-                  'val placement = (intent.getStringExtra("placement") ?: "جانب الشاشة").trim()\n'
-                  '        val isLeftSide = placement.contains("يسار") || placement.contains("أيسر") || placement.equals("left", ignoreCase = true)\n'
-                  '        val isRightSide = placement.contains("يمين") || placement.contains("أيمن") || placement.equals("right", ignoreCase = true)'
-              )
-              s = s.replace(
-                  'val horizontalGravity = if (isCompactSide && !isAdhan) {\n'
-                  '            Gravity.END\n'
-                  '        } else {\n'
-                  '            Gravity.CENTER_HORIZONTAL\n'
-                  '        }',
-                  'val useSideLayout = (isCompactSide || isLeftSide || isRightSide) && !isAdhan\n'
-                  '        val horizontalGravity = when {\n'
-                  '            !useSideLayout -> Gravity.CENTER_HORIZONTAL\n'
-                  '            isLeftSide -> Gravity.START\n'
-                  '            isRightSide -> Gravity.END\n'
-                  '            else -> Gravity.END\n'
-                  '        }'
-              )
-              s = s.replace("x = if (isCompactSide && !isAdhan) dp(10) else 0", "x = if (useSideLayout) dp(12) else 0")
-              s = s.replace("y = if (verticalGravity == Gravity.CENTER_VERTICAL) 0 else dp(44)", "y = if (verticalGravity == Gravity.CENTER_VERTICAL) 0 else dp(48)")
-              svc_path.write_text(s, encoding="utf-8")
-              print("Patched DhikrOverlayService.kt successfully")
-
-          print("All configurations updated.")
-          PY
-
-      - name: Setup Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
-      - name: Setup Flutter
+      - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.24.0'
           channel: stable
+          cache: true
 
-      - name: Install Android SDK & Build APK
+      - name: Install Android SDK platform
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze and test
         run: |
-          chmod +x android/gradlew || true
+          flutter analyze --no-pub
+          flutter test --no-pub
 
-          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          B="$(find "$SDK" -name sdkmanager -type f | head -n 1)"
-          if [ -n "$B" ]; then
-            yes | "$B" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
-            "$B" --sdk_root="$SDK" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
-          fi
+      - name: Build release APKs
+        run: flutter build apk --release --split-per-abi
 
-          rm -f pubspec.lock
-          flutter pub get
-
-          if [ -f assets/icon/app_icon.png ]; then
-            dart run flutter_launcher_icons
-          fi
-
-          sudo apt-get update && sudo apt-get install -y ffmpeg
-          mkdir -p /tmp/ac
-
-          for f in assets/audio/*.mp3; do
-            [ -e "$f" ] || continue
-            b=48k
-            [ "$(basename "$f")" = "adhan_call.mp3" ] && b=64k
-            ffmpeg -y -i "$f" -b:a "$b" -ac 1 -ar 32000 "/tmp/ac/$(basename "$f")"
-          done
-
-          mv /tmp/ac/*.mp3 assets/audio/ 2>/dev/null || true
-
-          flutter build apk --release --split-per-abi
-
-      - name: Upload APK
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: muslim-adhkar-arm64
-          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          name: muslim-adhkar-android-apks
+          path: build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
+          retention-days: 14
