@@ -7,7 +7,6 @@ on:
         description: 'اسم أرشيف المشروع داخل المستودع (اختياري)'
         required: false
         type: string
-        default: 'LzavfcIJMxzQHiEP.zip'
   push:
     branches: [main]
     paths:
@@ -29,167 +28,20 @@ jobs:
           set -euo pipefail
           if [[ ! -f pubspec.yaml ]]; then
             ZIP_FILE="${{ inputs.project_zip }}"
-            if [[ -z "$ZIP_FILE" || ! -f "$ZIP_FILE" ]]; then
-              ZIP_FILE="LzavfcIJMxzQHiEP.zip"
-            fi
-            if [[ ! -f "$ZIP_FILE" ]]; then
+            if [[ -z "$ZIP_FILE" ]]; then
               ZIP_FILE="$(find . -maxdepth 2 -type f -iname '*.zip' -not -path './.git/*' | sort | head -n 1)"
             fi
-            [[ -n "$ZIP_FILE" && -f "$ZIP_FILE" ]] || { echo "لم يوجد pubspec.yaml أو ملف ZIP للمشروع."; ls -lah; exit 1; }
-
-            echo "Extracting ZIP: $ZIP_FILE"
+            [[ -n "$ZIP_FILE" && -f "$ZIP_FILE" ]] || { echo 'لم يوجد pubspec.yaml أو ملف ZIP للمشروع.'; exit 1; }
             mkdir -p "$RUNNER_TEMP/project"
-            unzip -oq "$ZIP_FILE" -d "$RUNNER_TEMP/project"
-
+            unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/project"
             ROOT="$(find "$RUNNER_TEMP/project" -name pubspec.yaml -printf '%h\n' | head -n 1)"
-            [[ -n "$ROOT" ]] || { echo "الأرشيف لا يحتوي مشروع Flutter (pubspec.yaml)."; exit 1; }
-
+            [[ -n "$ROOT" ]] || { echo 'الأرشيف لا يحتوي مشروع Flutter (pubspec.yaml).'; exit 1; }
             cp -a "$ROOT"/. .
           fi
-
           test -f pubspec.yaml
           test -f android/app/build.gradle.kts -o -f android/app/build.gradle
-          echo "Project ready at $(pwd)"
 
-      - name: Fix Build, Dart Imports & Overlay Issues
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          # 1. Fix capital 'Import ' at start of Dart files
-          for dart_path in Path("lib").rglob("*.dart"):
-              raw_d = dart_path.read_text(encoding="utf-8")
-              fixed_d = re.sub(r'^Import\s+', 'import ', raw_d, flags=re.MULTILINE)
-              if fixed_d != raw_d:
-                  dart_path.write_text(fixed_d, encoding="utf-8")
-
-          # 2. Gradle wrapper -> 8.9-all.zip (avoids groovy.xml.QName mismatch)
-          p1 = Path("android/gradle/wrapper/gradle-wrapper.properties")
-          if p1.exists():
-              t1 = p1.read_text(encoding="utf-8")
-              t1 = re.sub(r'gradle-[0-9.]+-(all|bin)\.zip', 'gradle-8.9-all.zip', t1)
-              p1.write_text(t1, encoding="utf-8")
-
-          # 3. settings.gradle.kts -> AGP 8.7.3 & Kotlin 2.0.21
-          p2 = Path("android/settings.gradle.kts")
-          if p2.exists():
-              t2 = p2.read_text(encoding="utf-8")
-              t2 = re.sub(r'(id\("com\.android\.application"\)\s+version\s+")([^"]+)(")', r'\g<1>8.7.3\3', t2)
-              t2 = re.sub(r'(id\("(?:org\.jetbrains\.kotlin\.android|kotlin-android)"\)\s+version\s+")([^"]+)(")', r'\g<1>2.0.21\3', t2)
-              p2.write_text(t2, encoding="utf-8")
-
-          # 4. gradle.properties
-          p_props = Path("android/gradle.properties")
-          props_lines = p_props.read_text(encoding="utf-8").splitlines() if p_props.exists() else []
-          desired = {
-              "org.gradle.jvmargs": "-Xmx8G -XX:MaxMetaspaceSize=4G -XX:ReservedCodeCacheSize=512m -XX:+HeapDumpOnOutOfMemoryError",
-              "android.useAndroidX": "true",
-              "android.newDsl": "false",
-              "android.builtInKotlin": "false",
-          }
-          for k, v in desired.items():
-              props_lines = [line for line in props_lines if not line.startswith(k + "=")]
-              props_lines.append(f"{k}={v}")
-          p_props.write_text("\n".join(props_lines) + "\n", encoding="utf-8")
-
-          # 5. app/build.gradle.kts -> compileSdk = 36 & targetSdk = 36
-          p3 = Path("android/app/build.gradle.kts")
-          if p3.exists():
-              t3 = p3.read_text(encoding="utf-8")
-              t3 = re.sub(
-                  r'(compileSdk\s*=?\s*)(\d+|flutter\.compileSdkVersion|flutter\.compileSdkVersion\(\))',
-                  r'\g<1>36',
-                  t3
-              )
-              t3 = re.sub(
-                  r'(targetSdk\s*=?\s*)(\d+|flutter\.targetSdkVersion|flutter\.targetSdkVersion\(\))',
-                  r'\g<1>36',
-                  t3
-              )
-              p3.write_text(t3, encoding="utf-8")
-
-          # 6. android/build.gradle.kts -> remove afterEvaluate & set library compileSdk safely
-          p_root_gradle = Path("android/build.gradle.kts")
-          if p_root_gradle.exists():
-              tr = p_root_gradle.read_text(encoding="utf-8")
-              tr = re.sub(
-                  r'(?s)\nsubprojects\s*\{\s*afterEvaluate\s*\{.*?\n\}\n',
-                  '\n',
-                  tr
-              )
-              safe_sub_block = (
-                  "\nsubprojects {\n"
-                  "    plugins.withId(\"com.android.library\") {\n"
-                  "        val ext = extensions.findByName(\"android\")\n"
-                  "        if (ext != null) {\n"
-                  "            try {\n"
-                  "                val m = ext.javaClass.getMethod(\"setCompileSdk\", Integer.TYPE)\n"
-                  "                m.invoke(ext, 36)\n"
-                  "            } catch (_: Exception) {}\n"
-                  "        }\n"
-                  "    }\n"
-                  "}\n"
-              )
-              if "plugins.withId(\"com.android.library\")" not in tr:
-                  tr = tr + safe_sub_block
-              p_root_gradle.write_text(tr, encoding="utf-8")
-
-          # 7. Fix capital Package declaration in Kotlin files if present
-          for kt_path in Path("android/app/src/main/kotlin").rglob("*.kt"):
-              raw_kt = kt_path.read_text(encoding="utf-8")
-              if raw_kt.startswith("Package "):
-                  kt_path.write_text("package " + raw_kt[len("Package "):], encoding="utf-8")
-
-          # 8. Patch DhikrOverlayService.kt for left/right placement and safe offsets
-          svc_path = Path("android/app/src/main/kotlin/com/example/muslim_adhkar/DhikrOverlayService.kt")
-          if svc_path.exists():
-              s = svc_path.read_text(encoding="utf-8")
-              s = s.replace(
-                  'val placement = intent.getStringExtra("placement") ?: "جانب الشاشة"',
-                  'val placement = (intent.getStringExtra("placement") ?: "جانب الشاشة").trim()\n'
-                  '        val isLeftSide = placement.contains("يسار") || placement.contains("أيسر") || placement.equals("left", ignoreCase = true)\n'
-                  '        val isRightSide = placement.contains("يمين") || placement.contains("أيمن") || placement.equals("right", ignoreCase = true)'
-              )
-              s = s.replace(
-                  'val horizontalGravity = if (isCompactSide && !isAdhan) {\n'
-                  '            Gravity.END\n'
-                  '        } else {\n'
-                  '            Gravity.CENTER_HORIZONTAL\n'
-                  '        }',
-                  'val useSideLayout = (isCompactSide || isLeftSide || isRightSide) && !isAdhan\n'
-                  '        val horizontalGravity = when {\n'
-                  '            !useSideLayout -> Gravity.CENTER_HORIZONTAL\n'
-                  '            isLeftSide -> Gravity.START\n'
-                  '            isRightSide -> Gravity.END\n'
-                  '            else -> Gravity.END\n'
-                  '        }'
-              )
-              s = s.replace("x = if (isCompactSide && !isAdhan) dp(10) else 0", "x = if (useSideLayout) dp(12) else 0")
-              s = s.replace("y = if (verticalGravity == Gravity.CENTER_VERTICAL) 0 else dp(44)", "y = if (verticalGravity == Gravity.CENTER_VERTICAL) 0 else dp(48)")
-              svc_path.write_text(s, encoding="utf-8")
-
-          print("All fixes applied.")
-          PY
-
-      - name: Export Unpacked & Patched Source
-        if: always()
-        shell: bash
-        run: |
-          mkdir -p /tmp/export
-          zip -rq /tmp/export/unpacked_and_patched_project.zip . \
-            -x ".git/*" ".github/*" "build/*" ".dart_tool/*"
-
-      - name: Upload Exported Source ZIP
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: unpacked-and-patched-project
-          path: /tmp/export/unpacked_and_patched_project.zip
-          if-no-files-found: ignore
-
-      - name: Set up Java 17
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -202,24 +54,22 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Install Android SDK platform
-        shell: bash
-        run: |
-          set -euo pipefail
-          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          SDKMANAGER="$(find "$SDK" -name sdkmanager -type f | head -n 1)"
-          [[ -n "$SDKMANAGER" ]] || { echo "sdkmanager not found under $SDK"; exit 1; }
-          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" --sdk_root="$SDK" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Build APK via script steps
-        shell: bash
+      - name: Install required Android SDK and NDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125"
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze and test
         run: |
-          set -euo pipefail
-          flutter pub get
-          flutter analyze || true
-          flutter test || true
-          flutter build apk --release --split-per-abi
+          flutter analyze --no-pub --no-fatal-warnings --no-fatal-infos
+          flutter test --no-pub
+
+      - name: Build release APKs
+        run: flutter build apk --release --split-per-abi --no-pub
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
