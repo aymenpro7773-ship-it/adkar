@@ -61,18 +61,18 @@ jobs:
               props_lines.append(f"{k}={v}")
           p_props.write_text("\n".join(props_lines) + "\n")
 
-          # 4. app/build.gradle.kts -> force compileSdk = 36 (>= 34 required by vibration / exifinterface)
+          # 4. app/build.gradle.kts -> force compileSdk = 36 and targetSdk = 36
           p3 = Path("android/app/build.gradle.kts")
           if p3.exists():
               t3 = p3.read_text()
               t3 = re.sub(r'^\s*id\("kotlin-android"\)\s*\n', '', t3, flags=re.MULTILINE)
               t3 = re.sub(
-                  r'(?m)^(\s*compileSdk\s*=\s*)(?:\d+|flutter\.compileSdkVersion)\s*$',
+                  r'(compileSdk\s*=?\s*)(\d+|flutter\.compileSdkVersion|flutter\.compileSdkVersion\(\))',
                   r'\g<1>36',
                   t3
               )
               t3 = re.sub(
-                  r'(?m)^(\s*targetSdk\s*=\s*)(?:\d+|flutter\.targetSdkVersion)\s*$',
+                  r'(targetSdk\s*=?\s*)(\d+|flutter\.targetSdkVersion|flutter\.targetSdkVersion\(\))',
                   r'\g<1>36',
                   t3
               )
@@ -91,7 +91,29 @@ jobs:
                   )
               p3.write_text(t3)
 
-          # 5. DhikrOverlayReceiver.kt
+          # 5. Force compileSdk = 36 on library subprojects (such as :vibration)
+          p_root_gradle = Path("android/build.gradle.kts")
+          sub_block = (
+              "\nsubprojects {\n"
+              "    afterEvaluate {\n"
+              "        if (project.hasProperty(\"android\")) {\n"
+              "            val ext = project.extensions.findByName(\"android\")\n"
+              "            if (ext != null) {\n"
+              "                try {\n"
+              "                    val m = ext.javaClass.getMethod(\"setCompileSdk\", Integer.TYPE)\n"
+              "                    m.invoke(ext, 36)\n"
+              "                } catch (_: Exception) {}\n"
+              "            }\n"
+              "        }\n"
+              "    }\n"
+              "}\n"
+          )
+          if p_root_gradle.exists():
+              tr = p_root_gradle.read_text()
+              if "m.invoke(ext, 36)" not in tr:
+                  p_root_gradle.write_text(tr + sub_block)
+
+          # 6. DhikrOverlayReceiver.kt
           p4 = Path("android/app/src/main/kotlin/com/example/muslim_adhkar/DhikrOverlayReceiver.kt")
           if p4.exists():
               t4 = p4.read_text()
@@ -102,7 +124,7 @@ jobs:
               t4 = t4.replace("this.gravity = gravity", "this.gravity = targetGravity")
               p4.write_text(t4)
 
-          print("Android configuration updated with compileSdk = 36.")
+          print("Android configuration updated with compileSdk = 36 across app and subprojects.")
           PY
 
       - name: Setup Java
