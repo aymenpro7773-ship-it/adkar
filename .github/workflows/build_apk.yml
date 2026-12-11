@@ -14,109 +14,222 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Extract Project
-        run: |
-          ZIP="muslim_adhkar-modified (1).zip"
+  - name: Extract ZIP Project
+    run: |
+      ZIP="muslim_adhkar-modified (1).zip"
 
-          if [ ! -f "$ZIP" ]; then
-            echo "ZIP FILE NOT FOUND!"
-            ls -lah
-            exit 1
-          fi
+      if [ ! -f "$ZIP" ]; then
+        echo "ERROR: ZIP FILE NOT FOUND"
+        ls -lah
+        exit 1
+      fi
 
-          unzip -oq "$ZIP" -x ".github/*"
+      unzip -oq "$ZIP" -x ".github/*"
 
-          echo "PROJECT EXTRACTED"
+      echo "PROJECT EXTRACTED"
 
-      - name: Fix Compile SDK
-        run: |
-          python3 - <<'PY'
-          import pathlib
-          import re
+  - name: Update Android Versions
+    run: |
+      python3 - <<'PY'
+      from pathlib import Path
+      import re
 
-          p = pathlib.Path("android/app/build.gradle.kts")
+      root = Path("android")
 
-          if not p.exists():
-              raise SystemExit("build.gradle.kts not found")
+      # Update Gradle
+      p = root / "gradle/wrapper/gradle-wrapper.properties"
 
+      if not p.exists():
+          raise SystemExit("Gradle wrapper not found")
+
+      t = p.read_text()
+
+      t, count = re.subn(
+          r'gradle-[0-9.]+-(all|bin)\.zip',
+          'gradle-9.5.0-all.zip',
+          t
+      )
+
+      if count == 0:
+          raise SystemExit("Gradle distribution URL not found")
+
+      p.write_text(t)
+
+      # Update Android Gradle Plugin and Kotlin
+      p = root / "settings.gradle.kts"
+
+      if not p.exists():
+          raise SystemExit("settings.gradle.kts not found")
+
+      t = p.read_text()
+
+      t, agp = re.subn(
+          r'(id"com\.android\.application"\s+version\s+")([^"]+)(")',
+          r'\g<1>9.3.1\3',
+          t
+      )
+
+      t, kotlin = re.subn(
+          r'(id"(?:org\.jetbrains\.kotlin\.android|kotlin-android)"\s+version\s+")([^"]+)(")',
+          r'\g<1>2.4.20\3',
+          t
+      )
+
+      if agp == 0:
+          raise SystemExit("Android Gradle Plugin version not found")
+
+      if kotlin == 0:
+          raise SystemExit("Kotlin version not found")
+
+      p.write_text(t)
+
+      # Update app Gradle configuration
+      p = root / "app/build.gradle.kts"
+
+      if not p.exists():
+          raise SystemExit("App build.gradle.kts not found")
+
+      t = p.read_text()
+
+      t, compile_count = re.subn(
+          r'(?m)^(\s*compileSdk\s*=\s*)(?:\d+|flutter\.compileSdkVersion)\s*$',
+          r'\g<1>flutter.compileSdkVersion',
+          t
+      )
+
+      t, target_count = re.subn(
+          r'(?m)^(\s*targetSdk\s*=\s*)(?:\d+|flutter\.targetSdkVersion)\s*$',
+          r'\g<1>flutter.targetSdkVersion',
+          t
+      )
+
+      if compile_count == 0:
+          raise SystemExit("compileSdk setting not found")
+
+      if target_count == 0:
+          raise SystemExit("targetSdk setting not found")
+
+      p.write_text(t)
+
+      # Configure Gradle properties
+      p = root / "gradle.properties"
+
+      lines = []
+      if p.exists():
+          lines = p.read_text().splitlines()
+
+      settings = {
+          "org.gradle.jvmargs": "-Xmx8G -XX:MaxMetaspaceSize=4G -XX:ReservedCodeCacheSize=512m -XX:+HeapDumpOnOutOfMemoryError",
+          "android.useAndroidX": "true",
+          "android.newDsl": "false",
+          "android.builtInKotlin": "false"
+      }
+
+      for key, value in settings.items():
+          lines = [line for line in lines if not line.startswith(key + "=")]
+          lines.append(key + "=" + value)
+
+      p.write_text("\n".join(lines) + "\n")
+
+      print("Gradle: 9.5.0")
+      print("AGP: 9.3.1")
+      print("Kotlin: 2.4.20")
+      print("Compile SDK: Flutter default")
+      print("Android configuration updated successfully")
+      PY
+
+  - name: Fix Dhikr Overlay Receiver
+    run: |
+      python3 - <<'PY'
+      from pathlib import Path
+
+      p = Path(
+          "android/app/src/main/kotlin/com/example/muslim_adhkar/DhikrOverlayReceiver.kt"
+      )
+
+      if p.exists():
           t = p.read_text()
 
-          t, count = re.subn(
-              r'(?m)^(\s*compileSdk\s*=\s*)(?:\d+|flutter\.compileSdkVersion)\s*$',
-              r'\g<1>34',
-              t
+          t = t.replace(
+              "val (gravity, xOff, yOff) = resolveCombinedGravity",
+              "val (targetGravity, xOff, yOff) = resolveCombinedGravity"
           )
 
-          if count == 0:
-              raise SystemExit("compileSdk not found")
+          t = t.replace(
+              "this.gravity = gravity",
+              "this.gravity = targetGravity"
+          )
 
           p.write_text(t)
-          print("compileSdk = 34")
+          print("Receiver checked")
+      else:
+          print("Receiver file not found - skipped")
+      PY
 
-          PY
+  - name: Setup Java
+    uses: actions/setup-java@v4
+    with:
+      distribution: temurin
+      java-version: "17"
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
+  - name: Setup Flutter
+    uses: subosito/flutter-action@v2
+    with:
+      channel: stable
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
+  - name: Install Android SDK
+    run: |
+      SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
 
-      - name: Install Android SDK 34
-        run: |
-          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+      B="$(find "$SDK" -name sdkmanager -type f | head -n 1)"
 
-          B="$(find "$SDK" -name sdkmanager -type f | head -n 1)"
+      if [ -z "$B" ]; then
+        echo "sdkmanager not found"
+        exit 1
+      fi
 
-          if [ -z "$B" ]; then
-            echo "sdkmanager not found"
-            exit 1
-          fi
+      yes | "$B" --sdk_root="$SDK" --licenses || true
 
-          yes | "$B" --sdk_root="$SDK" --licenses || true
+      "$B" --sdk_root="$SDK" \
+        "platforms;android-36" \
+        "build-tools;36.0.0" \
+        "platform-tools"
 
-          "$B" --sdk_root="$SDK" \
-            "platforms;android-34" \
-            "build-tools;34.0.0" \
-            "platform-tools"
+  - name: Build APK
+    run: |
+      chmod +x android/gradlew
 
-      - name: Build APK
-        run: |
-          chmod +x android/gradlew
+      rm -f pubspec.lock
 
-          flutter pub get
+      flutter pub get
 
-          if [ -f assets/icon/app_icon.png ]; then
-            dart run flutter_launcher_icons
-          fi
+      if [ -f assets/icon/app_icon.png ]; then
+        dart run flutter_launcher_icons
+      fi
 
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+      sudo apt-get update
+      sudo apt-get install -y ffmpeg
 
-          mkdir -p /tmp/ac
+      mkdir -p /tmp/ac
 
-          for f in assets/audio/*.mp3; do
-            [ -e "$f" ] || continue
+      for f in assets/audio/*.mp3; do
+        [ -e "$f" ] || continue
 
-            b=48k
+        b=48k
 
-            [ "$(basename "$f")" = "adhan_call.mp3" ] && b=64k
+        [ "$(basename "$f")" = "adhan_call.mp3" ] && b=64k
 
-            ffmpeg -y -i "$f" -b:a "$b" -ac 1 -ar 32000 \
-              "/tmp/ac/$(basename "$f")"
-          done
+        ffmpeg -y -i "$f" -b:a "$b" -ac 1 -ar 32000 \
+          "/tmp/ac/$(basename "$f")"
+      done
 
-          mv /tmp/ac/*.mp3 assets/audio/ 2>/dev/null || true
+      mv /tmp/ac/*.mp3 assets/audio/ 2>/dev/null || true
 
-          flutter build apk --release --split-per-abi
+      flutter build apk --release --split-per-abi
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: muslim-adhkar-arm64
-          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-          if-no-files-found: error
+  - name: Upload APK
+    uses: actions/upload-artifact@v4
+    with:
+      name: muslim-adhkar-arm64
+      path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+      if-no-files-found: error
