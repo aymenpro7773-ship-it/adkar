@@ -10,21 +10,28 @@ build:
 runs-on: ubuntu-latest
 
 steps:
-  - uses: actions/checkout@v4
+  - name: Checkout Repository
+    uses: actions/checkout@v4
 
-  # استخراج المشروع من ZIP
+  # استخراج ملف ZIP
   - name: Extract Project
     run: |
-      Z="$(ls -t ./*.zip 2>/dev/null | head -n 1)"
+      ZIP="muslim_adhkar-modified (1).zip"
 
-      if [ -z "$Z" ]; then
-        echo "ERROR: ZIP file not found"
+      echo "Searching for ZIP..."
+
+      if [ ! -f "$ZIP" ]; then
+        echo "ERROR: ZIP file not found!"
+        ls -lah
         exit 1
       fi
 
-      unzip -oq "$Z" -x ".github/*"
+      echo "Found: $ZIP"
+      unzip -oq "$ZIP" -x ".github/*"
 
-  # فرض Android API 34
+      echo "Project extracted successfully"
+
+  # ضبط compileSdk
   - name: Fix Compile SDK
     run: |
       python3 - <<'PY'
@@ -49,21 +56,23 @@ steps:
 
       p.write_text(t)
 
-      print("SUCCESS: compileSdk forced to 34")
+      print("SUCCESS: compileSdk = 34")
       PY
 
-  # Java 17
-  - uses: actions/setup-java@v4
+  # إعداد Java
+  - name: Setup Java
+    uses: actions/setup-java@v4
     with:
       distribution: temurin
       java-version: "17"
 
-  # Flutter
-  - uses: subosito/flutter-action@v2
+  # إعداد Flutter
+  - name: Setup Flutter
+    uses: subosito/flutter-action@v2
     with:
       channel: stable
 
-  # تثبيت Android SDK 34
+  # تثبيت Android SDK
   - name: Install Android SDK 34
     run: |
       SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
@@ -82,7 +91,7 @@ steps:
         "build-tools;34.0.0" \
         "platform-tools"
 
-  # تجهيز وبناء التطبيق
+  # بناء التطبيق
   - name: Build APK
     run: |
       chmod +x android/gradlew
@@ -114,7 +123,9 @@ steps:
       flutter build apk --release --split-per-abi
 
   # رفع APK
-  - uses: actions/upload-artifact@v4
+  - name: Upload APK
+    uses: actions/upload-artifact@v4
     with:
       name: muslim-adhkar-arm64
       path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+      if-no-files-found: error
