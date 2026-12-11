@@ -61,19 +61,19 @@ jobs:
               props_lines.append(f"{k}={v}")
           p_props.write_text("\n".join(props_lines) + "\n")
 
-          # 4. app/build.gradle.kts
+          # 4. app/build.gradle.kts -> force compileSdk = 36 (>= 34 required by vibration / exifinterface)
           p3 = Path("android/app/build.gradle.kts")
           if p3.exists():
               t3 = p3.read_text()
               t3 = re.sub(r'^\s*id\("kotlin-android"\)\s*\n', '', t3, flags=re.MULTILINE)
               t3 = re.sub(
                   r'(?m)^(\s*compileSdk\s*=\s*)(?:\d+|flutter\.compileSdkVersion)\s*$',
-                  r'\g<1>flutter.compileSdkVersion',
+                  r'\g<1>36',
                   t3
               )
               t3 = re.sub(
                   r'(?m)^(\s*targetSdk\s*=\s*)(?:\d+|flutter\.targetSdkVersion)\s*$',
-                  r'\g<1>flutter.targetSdkVersion',
+                  r'\g<1>36',
                   t3
               )
               t3 = re.sub(
@@ -102,7 +102,7 @@ jobs:
               t4 = t4.replace("this.gravity = gravity", "this.gravity = targetGravity")
               p4.write_text(t4)
 
-          print("Android configuration updated.")
+          print("Android configuration updated with compileSdk = 36.")
           PY
 
       - name: Setup Java
@@ -124,7 +124,7 @@ jobs:
           B="$(find "$SDK" -name sdkmanager -type f | head -n 1)"
           if [ -n "$B" ]; then
             yes | "$B" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
-            "$B" --sdk_root="$SDK" "platforms;android-36" "build-tools;36.0.0" "platform-tools" || true
+            "$B" --sdk_root="$SDK" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
           fi
 
           rm -f pubspec.lock
