@@ -1,0 +1,37 @@
+name: Build APK
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          Z="$(ls -t *.zip | head -n 1)"
+          unzip -oq "$Z" -x ".github/*"
+          python3 -c 'import pathlib; p1=pathlib.Path("android/gradle/wrapper/gradle-wrapper.properties"); p1.write_text(p1.read_text().replace("gradle-8.7-all.zip","gradle-8.11-all.zip")); p2=pathlib.Path("android/settings.gradle.kts"); p2.write_text(p2.read_text().replace("8.5.2","8.7.3").replace("1.9.24","2.1.10")); p3=pathlib.Path("android/app/build.gradle.kts"); p3.write_text(p3.read_text().replace("compileSdk = 34","compileSdk = 35"))'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: |
+          chmod +x android/gradlew || true
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          B="$(find "$SDK" -name sdkmanager -type f | head -n 1)"
+          [ -n "$B" ] && { yes | "$B" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true; yes | "$B" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0" "platforms;android-34"; }
+          rm -f pubspec.lock && flutter pub get
+          python3 -c 'import pathlib,re; d=pathlib.Path.home()/".pub-cache"; [g.write_text(re.sub(r"(compileSdk(?:Version)?\s*=?\s*)\d+",r"\g<1>35",re.sub(r"(targetSdk(?:Version)?\s*=?\s*)\d+",r"\g<1>34",g.read_text())).replace("flutter.compileSdkVersion","35").replace("flutter.targetSdkVersion","34").replace("flutter.minSdkVersion","21")) for g in list(d.rglob("*/android/build.gradle"))+list(d.rglob("*/android/build.gradle.kts"))]'
+          if [ -f assets/icon/app_icon.png ]; then dart run flutter_launcher_icons; fi
+          sudo apt-get update && sudo apt-get install -y ffmpeg && mkdir -p /tmp/ac
+          for f in assets/audio/*.mp3; do [ -e "$f" ] || continue; b=48k; [ "$(basename "$f")" = adhan_call.mp3 ] && b=64k; ffmpeg -y -i "$f" -b:a "$b" -ac 1 -ar 32000 "/tmp/ac/$(basename "$f")"; done
+          mv /tmp/ac/*.mp3 assets/audio/ 2>/dev/null || true
+          flutter build apk --release --split-per-abi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: muslim-adhkar-arm64
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
