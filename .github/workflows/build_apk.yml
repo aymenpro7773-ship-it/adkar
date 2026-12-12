@@ -21,7 +21,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_name }}
+          ref: main
           fetch-depth: 0
           persist-credentials: true
 
@@ -38,14 +38,16 @@ jobs:
           channel: stable
 
       - name: Install Required Tools
+        shell: bash
         run: |
+          set -e
           sudo apt-get update
           sudo apt-get install -y unzip rsync
 
       - name: Extract Project ZIP
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           echo "Searching for ZIP archive..."
 
@@ -86,63 +88,81 @@ jobs:
 
           echo "SUCCESS: Extraction completed"
 
-          echo "Extracted files:"
-          ls -la
+          find . -maxdepth 2 -type f | sort
 
       - name: Save Extracted Files to GitHub
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          BRANCH="${GITHUB_REF_NAME}"
+          BRANCH="main"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add -A
 
-          git reset -q HEAD -- .github/workflows/build_apk.yml
+          git reset -q HEAD -- .github/workflows/build_apk.yml || true
 
           if git diff --cached --quiet; then
             echo "No new files to save"
           else
             git commit -m "Extract Flutter project files"
 
+            SAVED=false
+
             for attempt in 1 2 3 4 5; do
+              echo "================================"
               echo "Push attempt $attempt"
+              echo "================================"
 
               git fetch origin "$BRANCH"
 
               if ! git rebase "origin/$BRANCH"; then
-                echo "Rebase failed"
+                echo "ERROR: Rebase failed"
                 git rebase --abort || true
                 exit 1
               fi
 
               if git push origin HEAD:"$BRANCH"; then
                 echo "SUCCESS: Files saved to GitHub"
+                SAVED=true
                 break
               fi
 
-              if [ "$attempt" -eq 5 ]; then
-                echo "ERROR: Push failed after 5 attempts"
-                exit 1
-              fi
+              echo "Push failed. Retrying..."
 
               sleep 5
             done
+
+            if [ "$SAVED" != "true" ]; then
+              echo "ERROR: Could not save files after 5 attempts"
+              exit 1
+            fi
           fi
 
       - name: Verify Flutter Project
+        shell: bash
         run: |
-          test -f pubspec.yaml
+          set -e
+
+          if [ ! -f pubspec.yaml ]; then
+            echo "ERROR: pubspec.yaml missing"
+            exit 1
+          fi
+
           echo "Flutter project verified"
 
       - name: Install Android SDK 35
+        shell: bash
         run: |
+          set -e
+
           yes | sdkmanager --licenses
-          sdkmanager "platforms;android-35"
-          sdkmanager "build-tools;35.0.0"
+
+          sdkmanager \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Get Flutter Dependencies
         run: flutter pub get
