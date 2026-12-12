@@ -1,6 +1,8 @@
 package com.example.muslim_adhkar
 
 import android.Manifest
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -15,7 +17,9 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.Handler
@@ -24,13 +28,18 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.text.Layout
 import android.text.Spannable
 import android.text.SpannableString
 import android.text.style.ForegroundColorSpan
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -50,6 +59,18 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
         private var highlightRunnable: Runnable? = null
         private var audioPollRunnable: Runnable? = null
 
+        private const val CIRCLE_POS_X_KEY = "azkari_circle_pos_x_v1"
+        private const val CIRCLE_POS_Y_KEY = "azkari_circle_pos_y_v1"
+
+        private val HIGHLIGHT_PALETTE = intArrayOf(
+            0xFFE11D48.toInt(), // قرمزي واضح
+            0xFF0D9488.toInt(), // فيروزي عميق
+            0xFFD97706.toInt(), // ذهبي دافئ
+            0xFF2563EB.toInt(), // أزرق ملكي
+            0xFF7C3AED.toInt(), // بنفسجي
+            0xFF059669.toInt()  // زمردي
+        )
+
         private val DEFAULT_PERIODIC_POOL = listOf(
             "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ.",
             "أَسْتَغْفِرُ اللَّهَ الْعَظِيمَ وَأَتُوبُ إِلَيْهِ.",
@@ -68,6 +89,7 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
             audioPollRunnable = null
             try {
                 overlayView?.let { view ->
+                    view.animate().cancel()
                     windowManager?.removeView(view)
                 }
             } catch (_: Exception) {
@@ -148,7 +170,7 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
             if (lastMs > 0L && (nowMs - lastMs) in 0L..44_999L) {
                 return
             }
-            prefs.edit().putLong("flutter.azkari_last_periodic_ms_v1", nowMs).apply()
+            prefs.edit().putLong("flutter.azkari_last_periodic_ms_v1", nowMs).commit()
         }
 
         DhikrOverlayService.hideActiveOverlay()
@@ -189,38 +211,50 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
 
         val extras = intent.extras
         val rawScale = when {
-            extras == null -> 0.72f
+            extras == null -> 0.85f
             extras.containsKey("sizeScale") -> when (val v = extras.get("sizeScale")) {
                 is Float -> v
                 is Double -> v.toFloat()
                 is Int -> v.toFloat()
-                else -> 0.72f
+                else -> 0.85f
             }
             extras.containsKey("scale") -> when (val v = extras.get("scale")) {
                 is Double -> v.toFloat()
                 is Float -> v
                 is Int -> v.toFloat()
-                else -> 0.72f
+                else -> 0.85f
             }
-            else -> 0.72f
+            else -> 0.85f
         }
 
         val normalizedScale = if (rawScale > 3.0f) rawScale / 100f else rawScale
-        val sizeScale = normalizedScale.coerceIn(0.55f, 1.35f)
+        val sizeScale = normalizedScale.coerceIn(0.65f, 1.35f)
 
         val shapeIndex = intent.getIntExtra("shapeIndex", 0)
         val placement = intent.getStringExtra("placement") ?: "أعلى الشاشة"
         val sideAlignment = intent.getStringExtra("sideAlignment") ?: "وسط"
         val colorName = intent.getStringExtra("colorName") ?: "فيروزي"
         val iconShapeName = intent.getStringExtra("iconShapeName") ?: "هلال"
-        val fontFamily = intent.getStringExtra("fontFamily") ?: "Amiri"
+        val fontFamily = intent.getStringExtra("fontFamily") ?: "Cairo"
         val decorated = intent.getBooleanExtra("decoration", intent.getBooleanExtra("showOrnaments", true))
         val progressiveHighlight = intent.getBooleanExtra(
             "progressiveHighlight",
             prefs.getBoolean("flutter.progressiveHighlightEnabled", true)
         )
+        val highlightSpeedMs = intent.getIntExtra(
+            "highlightSpeedMs",
+            prefs.getInt("flutter.highlightSpeedMs", 230)
+        ).coerceIn(90, 650)
+        val extraHighlightColor = intent.getIntExtra(
+            "highlightColor",
+            prefs.getInt("flutter.highlightColorValue", 0)
+        )
+        val borderLineStyle = intent.getIntExtra(
+            "borderLineStyle",
+            prefs.getInt("flutter.borderLineStyle", if (decorated) 1 else 0)
+        )
         val durationSeconds = intent.getIntExtra("durationSeconds", 12).coerceIn(4, 300)
-        val snoozeMinutes = intent.getIntExtra("snoozeMinutes", 30).coerceIn(15, 180)
+        val snoozeMinutes = intent.getIntExtra("snoozeMinutes", 60).coerceIn(15, 180)
 
         val extraBorder = intent.getIntExtra("borderColor", 0)
         val accentColor = if (extraBorder != 0) extraBorder else resolveColor(colorName)
@@ -235,6 +269,14 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
         val sectionKey = intent.getStringExtra("sectionKey") ?: ""
         val audioAsset = intent.getStringExtra("audioAsset") ?: ""
 
+        val resolvedHighlightColor = resolveHighlightColor(
+            requested = extraHighlightColor,
+            surface = templateColor,
+            accent = accentColor,
+            text = textColor,
+            prefs = prefs
+        )
+
         playConfiguredFeedback(prefs, context)
 
         if (overlayType == "circle") {
@@ -242,13 +284,7 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
                 context = context,
                 title = rawTitle,
                 body = body,
-                sizeScale = sizeScale,
-                placement = placement,
                 sideAlignment = sideAlignment,
-                surface = templateColor,
-                border = accentColor,
-                text = textColor,
-                iconColor = iconColor,
                 fontFamily = fontFamily,
                 sectionKey = sectionKey,
                 audioAsset = audioAsset
@@ -265,7 +301,10 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
                 iconShapeName = iconShapeName,
                 fontFamily = fontFamily,
                 decorated = decorated,
+                borderLineStyle = borderLineStyle,
                 progressiveHighlight = progressiveHighlight,
+                highlightColor = resolvedHighlightColor,
+                highlightSpeedMs = highlightSpeedMs,
                 durationSeconds = durationSeconds,
                 surface = templateColor,
                 border = accentColor,
@@ -277,6 +316,27 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
                 wirdTarget = wirdTarget,
                 snoozeMinutes = snoozeMinutes
             )
+        }
+    }
+
+    private fun resolveHighlightColor(
+        requested: Int,
+        surface: Int,
+        accent: Int,
+        text: Int,
+        prefs: SharedPreferences
+    ): Int {
+        if (requested != 0) return requested
+        val idx = prefs.getInt("flutter.azkari_hl_palette_idx_v1", 0)
+        prefs.edit().putInt("flutter.azkari_hl_palette_idx_v1", (idx + 1) % HIGHLIGHT_PALETTE.size).apply()
+        val candidate = HIGHLIGHT_PALETTE[idx % HIGHLIGHT_PALETTE.size]
+        val isDarkSurface = Color.luminance(surface) < 0.35f
+        return if (isDarkSurface && Color.luminance(candidate) < 0.35f) {
+            0xFF34D399.toInt()
+        } else if (candidate == text) {
+            if (accent != text) accent else 0xFFE11D48.toInt()
+        } else {
+            candidate
         }
     }
 
@@ -329,11 +389,11 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
     private fun resolveTypeface(fontFamily: String, bold: Boolean): Typeface {
         val style = if (bold) Typeface.BOLD else Typeface.NORMAL
         return when (fontFamily) {
-            "Amiri" -> Typeface.create(Typeface.SERIF, style)
+            "Amiri" -> Typeface.create("sans-serif-medium", style)
             "Cairo" -> Typeface.create("sans-serif-medium", style)
-            "Tajawal" -> Typeface.create("sans-serif-light", style)
-            "Almarai" -> Typeface.create("sans-serif", style)
-            else -> Typeface.create(Typeface.SANS_SERIF, style)
+            "Tajawal" -> Typeface.create("sans-serif", style)
+            "Almarai" -> Typeface.create("sans-serif-black", style)
+            else -> Typeface.create("sans-serif-medium", style)
         }
     }
 
@@ -373,10 +433,10 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
             0
         } else when (vertical) {
             Gravity.BOTTOM -> (54 * density).toInt()
-            Gravity.TOP -> (36 * density).toInt()
+            Gravity.TOP -> (34 * density).toInt()
             else -> 0
         }
-        val xOffset = if (horizontal == Gravity.CENTER_HORIZONTAL) 0 else (12 * density).toInt()
+        val xOffset = if (horizontal == Gravity.CENTER_HORIZONTAL) 0 else (10 * density).toInt()
         return Triple(vertical or horizontal, xOffset, yOffset)
     }
 
@@ -385,32 +445,54 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
         surface: Int,
         border: Int,
         decorated: Boolean,
+        borderLineStyle: Int,
         density: Float
-    ): GradientDrawable {
-        val strokePx = ((if (decorated) 2.2f else 1.3f) * density).toInt().coerceAtLeast(1)
-        return GradientDrawable().apply {
+    ): Drawable {
+        val baseStroke = ((if (decorated) 2.0f else 1.3f) * density).toInt().coerceAtLeast(1)
+        val radiusPx = when (shapeIndex) {
+            0 -> 999f * density   // كبسولة عائمة أنيقة
+            1 -> 18f * density    // بطاقة مستديرة ناعمة
+            2 -> 10f * density    // إطار مربع مزخرف
+            3 -> 999f * density   // دائرة تفاعلية أنيقة
+            else -> 20f * density // نازل بخيط متأرجح
+        }
+
+        val outer = GradientDrawable().apply {
+            if (shapeIndex == 3) shape = GradientDrawable.OVAL
             setColor(surface)
-            val finalStroke = if (shapeIndex == 2) strokePx + (1.2f * density).toInt() else strokePx
-            setStroke(finalStroke, border)
-            when (shapeIndex) {
-                0 -> cornerRadius = 999f * density // دائري عائم أنيق
-                1 -> cornerRadius = 22f * density  // أسطواني مدمج
-                2 -> cornerRadius = 10f * density  // مربع مزخرف بإطار
-                3 -> cornerRadii = floatArrayOf(
-                    4f * density, 4f * density,
-                    4f * density, 4f * density,
-                    24f * density, 24f * density,
-                    24f * density, 24f * density
-                ) // منسدل من الأعلى
-                else -> cornerRadius = 18f * density // نازل بخيط
+            if (shapeIndex != 3) cornerRadius = radiusPx
+            val strokeWidth = if (shapeIndex == 2 || borderLineStyle == 2) {
+                baseStroke + (1 * density).toInt()
+            } else {
+                baseStroke
+            }
+            setStroke(strokeWidth, border)
+        }
+
+        // دعم الخط المزدوج الأنيق (borderLineStyle == 1 أو الشكل المربع/الدائري المزخرف)
+        if (borderLineStyle == 1 || (decorated && (shapeIndex == 2 || shapeIndex == 3))) {
+            val innerColor = (border and 0x00FFFFFF) or 0x55000000
+            val inner = GradientDrawable().apply {
+                if (shapeIndex == 3) shape = GradientDrawable.OVAL
+                setColor(Color.TRANSPARENT)
+                if (shapeIndex != 3) cornerRadius = (radiusPx - 3f * density).coerceAtLeast(4f * density)
+                setStroke((1f * density).toInt().coerceAtLeast(1), innerColor)
+            }
+            val inset = (3.5f * density).toInt()
+            return LayerDrawable(arrayOf(outer, inner)).apply {
+                setLayerInset(1, inset, inset, inset, inset)
             }
         }
+
+        return outer
     }
 
     private fun startProgressiveHighlight(
         bodyView: TextView,
         fullText: String,
         originalTextColor: Int,
+        highlightColor: Int,
+        wordDelayMs: Int,
         enabled: Boolean
     ) {
         highlightRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -419,10 +501,13 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
         bodyView.text = fullText
         if (!enabled || fullText.isEmpty()) return
 
-        val length = fullText.length
-        val stepMs = (5400L / length.coerceAtLeast(1)).coerceIn(45L, 115L)
-        var currentIndex = 1
+        val wordEnds = Regex("\\S+").findAll(fullText).map { it.range.last + 1 }.toList()
+        if (wordEnds.isEmpty()) return
+
+        var wordIndex = 0
         var finishingPass = false
+        val stepMs = wordDelayMs.toLong().coerceIn(90L, 650L)
+
         val runnable = object : Runnable {
             override fun run() {
                 if (overlayView == null) return
@@ -432,46 +517,35 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
                     highlightRunnable = null
                     return
                 }
+                val end = wordEnds[wordIndex].coerceIn(0, fullText.length)
                 val span = SpannableString(fullText)
-                val end = currentIndex.coerceIn(0, length)
                 if (end > 0) {
                     span.setSpan(
-                        ForegroundColorSpan(0xFFEF4444.toInt()),
+                        ForegroundColorSpan(highlightColor),
                         0,
                         end,
                         Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                 }
                 bodyView.text = span
-                if (currentIndex < length) {
-                    currentIndex++
+                if (wordIndex + 1 < wordEnds.size) {
+                    wordIndex++
                     mainHandler.postDelayed(this, stepMs)
                 } else {
                     finishingPass = true
-                    mainHandler.postDelayed(this, 650L)
+                    mainHandler.postDelayed(this, 600L)
                 }
             }
         }
         highlightRunnable = runnable
-        mainHandler.postDelayed(runnable, 260L)
-    }
-
-    private fun formatMs(ms: Int): String {
-        val totalSec = ms.coerceAtLeast(0) / 1000
-        return String.format("%02d:%02d", totalSec / 60, totalSec % 60)
+        mainHandler.postDelayed(runnable, 180L)
     }
 
     private fun showCircleAudioOverlay(
         context: Context,
         title: String,
         body: String,
-        sizeScale: Float,
-        placement: String,
         sideAlignment: String,
-        surface: Int,
-        border: Int,
-        text: Int,
-        iconColor: Int,
         fontFamily: String,
         sectionKey: String,
         audioAsset: String
@@ -481,6 +555,10 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
         val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         windowManager = wm
         val density = appContext.resources.displayMetrics.density
+        val screenWidth = appContext.resources.displayMetrics.widthPixels
+        val screenHeight = appContext.resources.displayMetrics.heightPixels
+        val prefs = appContext.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
@@ -488,8 +566,17 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
-        // مشغل دائري جانبي أنيق صغير بحجم 86dp + زر الإغلاق تحته
-        val horizGravity = if (sideAlignment == "يسار") Gravity.LEFT else Gravity.RIGHT
+        val orbSizePx = (82 * density).toInt()
+        val defaultX = if (sideAlignment == "يسار") {
+            (12 * density).toInt()
+        } else {
+            (screenWidth - orbSizePx - (24 * density).toInt()).coerceAtLeast(0)
+        }
+        val defaultY = (screenHeight / 2) - (orbSizePx / 2)
+
+        val savedX = prefs.getInt(CIRCLE_POS_X_KEY, defaultX).coerceIn(0, (screenWidth - orbSizePx).coerceAtLeast(0))
+        val savedY = prefs.getInt(CIRCLE_POS_Y_KEY, defaultY).coerceIn(0, (screenHeight - orbSizePx * 2).coerceAtLeast(0))
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -498,9 +585,9 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            this.gravity = Gravity.CENTER_VERTICAL or horizGravity
-            x = (12 * density).toInt()
-            y = 0
+            gravity = Gravity.TOP or Gravity.LEFT
+            x = savedX
+            y = savedY
         }
 
         val neonAccent = when (sectionKey.lowercase()) {
@@ -519,7 +606,6 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
             setPadding((6 * density).toInt(), (6 * density).toInt(), (6 * density).toInt(), (6 * density).toInt())
         }
 
-        val orbSizePx = (86 * density).toInt()
         val orbFrame = FrameLayout(appContext)
         val ringView = CircularRingView(
             appContext,
@@ -541,11 +627,11 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
             orbFrame.elevation = 10f * density
         }
 
-        val centerBtnSize = (54 * density).toInt()
+        val centerBtnSize = (52 * density).toInt()
         var started = false
         val playCircle = TextView(appContext).apply {
             this.text = if (audioAsset.isNotEmpty()) "▶" else "📖"
-            textSize = 22f
+            textSize = 21f
             setTextColor(0xFF07111E.toInt())
             gravity = Gravity.CENTER
             typeface = Typeface.DEFAULT_BOLD
@@ -553,26 +639,6 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
                 shape = GradientDrawable.OVAL
                 setColor(neonAccent)
                 setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.WHITE)
-            }
-            setOnClickListener {
-                if (audioAsset.isEmpty()) {
-                    if (sectionKey.isNotEmpty()) openSection(appContext, sectionKey)
-                    hideOverlay()
-                    return@setOnClickListener
-                }
-                val audioIntent = Intent(appContext, DhikrMediaPlaybackService::class.java)
-                if (!started || DhikrMediaPlaybackService.readProgress() == null) {
-                    audioIntent.action = DhikrMediaPlaybackService.ACTION_PLAY
-                    audioIntent.putExtra("assetPath", audioAsset)
-                    audioIntent.putExtra("title", title)
-                    started = true
-                } else {
-                    audioIntent.action = DhikrMediaPlaybackService.ACTION_TOGGLE
-                }
-                try {
-                    ContextCompat.startForegroundService(appContext, audioIntent)
-                } catch (_: Exception) {
-                }
             }
         }
         orbFrame.addView(
@@ -596,10 +662,6 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
                 cornerRadius = 99f * density
                 setStroke((1.2f * density).toInt().coerceAtLeast(1), neonAccent)
             }
-            setOnClickListener {
-                if (sectionKey.isNotEmpty()) openSection(appContext, sectionKey)
-                hideOverlay()
-            }
         }
         rootContainer.addView(
             labelChip,
@@ -607,7 +669,7 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = (6 * density).toInt()
+                topMargin = (5 * density).toInt()
             }
         )
 
@@ -630,9 +692,103 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
         rootContainer.addView(
             closeBtn,
             LinearLayout.LayoutParams(closeBtnSize, closeBtnSize).apply {
-                topMargin = (6 * density).toInt()
+                topMargin = (5 * density).toInt()
             }
         )
+
+        val triggerPlayAction = {
+            if (audioAsset.isEmpty()) {
+                if (sectionKey.isNotEmpty()) openSection(appContext, sectionKey)
+                hideOverlay()
+            } else {
+                val audioIntent = Intent(appContext, DhikrMediaPlaybackService::class.java)
+                if (!started || DhikrMediaPlaybackService.readProgress() == null) {
+                    audioIntent.action = DhikrMediaPlaybackService.ACTION_PLAY
+                    audioIntent.putExtra("assetPath", audioAsset)
+                    audioIntent.putExtra("title", title)
+                    started = true
+                } else {
+                    audioIntent.action = DhikrMediaPlaybackService.ACTION_TOGGLE
+                }
+                try {
+                    ContextCompat.startForegroundService(appContext, audioIntent)
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        val triggerOpenAction = {
+            if (sectionKey.isNotEmpty()) openSection(appContext, sectionKey)
+            hideOverlay()
+        }
+
+        val touchSlop = ViewConfiguration.get(appContext).scaledTouchSlop
+        fun attachDraggableTouch(target: View, onShortTap: () -> Unit) {
+            var downRawX = 0f
+            var downRawY = 0f
+            var startX = 0
+            var startY = 0
+            var dragging = false
+            var longPressed = false
+            var longPressTask: Runnable? = null
+
+            target.setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downRawX = event.rawX
+                        downRawY = event.rawY
+                        startX = params.x
+                        startY = params.y
+                        dragging = false
+                        longPressed = false
+                        val lpTask = Runnable {
+                            longPressed = true
+                            dragging = true
+                            rootContainer.animate().scaleX(1.06f).scaleY(1.06f).setDuration(100L).start()
+                        }
+                        longPressTask = lpTask
+                        mainHandler.postDelayed(lpTask, 220L)
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - downRawX).toInt()
+                        val dy = (event.rawY - downRawY).toInt()
+                        if (!dragging && (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop)) {
+                            longPressTask?.let { mainHandler.removeCallbacks(it) }
+                            dragging = true
+                        }
+                        if (dragging) {
+                            params.x = (startX + dx).coerceIn(0, (screenWidth - orbSizePx).coerceAtLeast(0))
+                            params.y = (startY + dy).coerceIn(0, (screenHeight - orbSizePx).coerceAtLeast(0))
+                            try {
+                                wm.updateViewLayout(rootContainer, params)
+                            } catch (_: Exception) {
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        longPressTask?.let { mainHandler.removeCallbacks(it) }
+                        rootContainer.animate().scaleX(1f).scaleY(1f).setDuration(100L).start()
+                        if (dragging || longPressed) {
+                            prefs.edit()
+                                .putInt(CIRCLE_POS_X_KEY, params.x)
+                                .putInt(CIRCLE_POS_Y_KEY, params.y)
+                                .apply()
+                        } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+                            v.performClick()
+                            onShortTap()
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+
+        attachDraggableTouch(playCircle, triggerPlayAction)
+        attachDraggableTouch(orbFrame, triggerPlayAction)
+        attachDraggableTouch(labelChip, triggerOpenAction)
 
         if (audioAsset.isNotEmpty()) {
             val pollTask = object : Runnable {
@@ -677,7 +833,10 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
         iconShapeName: String,
         fontFamily: String,
         decorated: Boolean,
+        borderLineStyle: Int,
         progressiveHighlight: Boolean,
+        highlightColor: Int,
+        highlightSpeedMs: Int,
         durationSeconds: Int,
         surface: Int,
         border: Int,
@@ -697,6 +856,7 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
 
         val density = appContext.resources.displayMetrics.density
         val screenWidthPx = appContext.resources.displayMetrics.widthPixels
+        val screenHeightPx = appContext.resources.displayMetrics.heightPixels
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -705,11 +865,13 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
+        val isCircleMedallion = shapeIndex == 3
         val isHangingThread = shapeIndex == 4
+
         val (targetGravity, xOff, yOff) = resolveCombinedGravity(
-            placement,
-            sideAlignment,
-            forceTop = false,
+            placement = placement,
+            sideAlignment = sideAlignment,
+            forceTop = isHangingThread,
             density = density
         )
 
@@ -727,117 +889,176 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
         }
 
         val lengthFactor = when {
-            body.length <= 28 -> 1.08f
-            body.length <= 75 -> 0.98f
-            body.length <= 145 -> 0.88f
-            else -> 0.78f
+            body.length <= 36 -> 1.0f
+            body.length <= 75 -> 0.94f
+            body.length <= 135 -> 0.88f
+            else -> 0.82f
         }
-        val dynamicTextSize = (15.5f * sizeScale * lengthFactor).coerceIn(11.5f, 22f)
-        val padH = ((14f + (body.length.coerceAtMost(100) / 100f) * 6f) * sizeScale * density).toInt()
-        val padV = (10f * sizeScale * density).toInt()
-        val maxCardWidth = (screenWidthPx * 0.88f).toInt()
+        val dynamicTextSize = (15.0f * sizeScale * lengthFactor).coerceIn(11.5f, 21f)
 
-        val card = LinearLayout(appContext).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            gravity = Gravity.CENTER
-            setPadding(padH, padV, padH, padV)
-            background = resolveShapeBackground(shapeIndex, surface, border, decorated, density)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val shadowAlpha = if (decorated) 0x66000000.toInt() else 0x33000000.toInt()
-                val shadowColor = (border and 0x00FFFFFF) or shadowAlpha
-                outlineSpotShadowColor = shadowColor
-                outlineAmbientShadowColor = shadowColor
-            }
-            elevation = (if (decorated) 9f else 4f) * density
-        }
+        val padH = (13f * sizeScale * density).toInt()
+        val padV = (7f * sizeScale * density).toInt()
+        val reservedForWirdSide = if (isWird) (76f * density).toInt() else 0
+        val maxCardWidth = ((screenWidthPx * 0.92f).toInt() - reservedForWirdSide)
+            .coerceAtLeast((210 * density).toInt())
 
-        if (shapeIndex == 3) {
-            val handle = View(appContext).apply {
-                background = GradientDrawable().apply {
-                    setColor((border and 0x00FFFFFF) or 0x66000000)
-                    cornerRadius = 99f
-                }
-            }
-            card.addView(
-                handle,
-                LinearLayout.LayoutParams((36 * density).toInt(), (4 * density).toInt()).apply {
-                    bottomMargin = (6 * density).toInt()
-                }
-            )
-        }
-
-        val contentRow = LinearLayout(appContext).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        val badgeSize = (34f * sizeScale * density).toInt().coerceAtLeast((26 * density).toInt())
-        val iconBadge = TextView(appContext).apply {
-            this.text = resolveIconGlyph(iconShapeName)
-            textSize = (15f * sizeScale).coerceIn(12f, 20f)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = if (shapeIndex == 2) GradientDrawable.RECTANGLE else GradientDrawable.OVAL
-                if (shapeIndex == 2) cornerRadius = 8f * density
-                setColor(iconColor)
-            }
-        }
-        contentRow.addView(
-            iconBadge,
-            LinearLayout.LayoutParams(badgeSize, badgeSize).apply {
-                marginEnd = (10 * density).toInt()
-            }
-        )
+        val badgeSize = (24f * sizeScale * density).toInt()
+            .coerceIn((20 * density).toInt(), (32 * density).toInt())
 
         val bodyView = TextView(appContext).apply {
             this.text = body
             textSize = dynamicTextSize
             setTextColor(text)
-            typeface = resolveTypeface(fontFamily, decorated)
-            gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            maxWidth = (maxCardWidth - badgeSize - (40 * density).toInt()).coerceAtLeast((150 * density).toInt())
-            setLineSpacing(3f * density, 1.15f)
+            typeface = resolveTypeface(fontFamily, false)
+            gravity = if (isCircleMedallion) Gravity.CENTER else (Gravity.CENTER_VERTICAL or Gravity.START)
+            setLineSpacing(1.5f * density, 1.06f)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                breakStrategy = Layout.BREAK_STRATEGY_BALANCED
+                hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+            }
         }
-        contentRow.addView(bodyView)
 
+        val card: LinearLayout
         var countdownRing: CircularRingView? = null
         var countdownLabel: TextView? = null
 
-        if (isWird) {
-            val countBoxSize = (46f * sizeScale.coerceIn(0.8f, 1.2f) * density).toInt()
-            val frame = FrameLayout(appContext)
-            val ring = CircularRingView(
-                appContext,
-                fillColor = (border and 0x00FFFFFF) or 0x1A000000,
-                trackColor = (border and 0x00FFFFFF) or 0x33000000,
-                ringColor = border,
-                ringStrokePx = 3f * density
-            ).apply {
-                progressFraction = wirdRemaining.toFloat() / wirdTarget.coerceAtLeast(1).toFloat()
-            }
-            val numView = TextView(appContext).apply {
-                this.text = "$wirdRemaining"
-                textSize = (13.5f * sizeScale.coerceIn(0.85f, 1.15f))
-                setTextColor(border)
-                typeface = Typeface.DEFAULT_BOLD
+        if (isCircleMedallion) {
+            val circleDiameter = ((132f + (body.length.coerceAtMost(95) * 0.48f)) * sizeScale * density)
+                .toInt()
+                .coerceIn((120 * density).toInt(), (screenWidthPx * 0.56f).toInt())
+
+            card = LinearLayout(appContext).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
                 gravity = Gravity.CENTER
+                setPadding((14 * density).toInt(), (12 * density).toInt(), (14 * density).toInt(), (12 * density).toInt())
+                background = resolveShapeBackground(shapeIndex, surface, border, decorated, borderLineStyle, density)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val shadowColor = (border and 0x00FFFFFF) or 0x77000000.toInt()
+                    outlineSpotShadowColor = shadowColor
+                    outlineAmbientShadowColor = shadowColor
+                }
+                elevation = 10f * density
             }
-            frame.addView(ring)
-            frame.addView(numView)
-            countdownRing = ring
-            countdownLabel = numView
-            contentRow.addView(
-                frame,
-                LinearLayout.LayoutParams(countBoxSize, countBoxSize).apply {
-                    marginStart = (10 * density).toInt()
+
+            val topIcon = TextView(appContext).apply {
+                this.text = resolveIconGlyph(iconShapeName)
+                textSize = (14f * sizeScale).coerceIn(11f, 18f)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(iconColor)
+                }
+            }
+            card.addView(
+                topIcon,
+                LinearLayout.LayoutParams(badgeSize, badgeSize).apply {
+                    bottomMargin = (5 * density).toInt()
                 }
             )
-        }
 
-        card.addView(contentRow)
+            bodyView.maxWidth = (circleDiameter - (30 * density).toInt()).coerceAtLeast((80 * density).toInt())
+            bodyView.textSize = (dynamicTextSize * 0.88f).coerceIn(10.5f, 17f)
+            card.addView(bodyView)
+
+            if (isWird) {
+                val countChip = TextView(appContext).apply {
+                    this.text = "$wirdRemaining"
+                    textSize = 11.5f
+                    setTextColor(border)
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                }
+                countdownLabel = countChip
+                card.addView(
+                    countChip,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = (3 * density).toInt() }
+                )
+            }
+
+            card.layoutParams = LinearLayout.LayoutParams(circleDiameter, circleDiameter)
+        } else {
+            card = LinearLayout(appContext).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+                gravity = Gravity.CENTER
+                setPadding(padH, padV, padH, padV)
+                background = resolveShapeBackground(shapeIndex, surface, border, decorated, borderLineStyle, density)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val shadowAlpha = if (decorated || borderLineStyle == 2) 0x66000000.toInt() else 0x33000000.toInt()
+                    val shadowColor = (border and 0x00FFFFFF) or shadowAlpha
+                    outlineSpotShadowColor = shadowColor
+                    outlineAmbientShadowColor = shadowColor
+                }
+                elevation = (if (decorated || borderLineStyle == 2) 9f else 5f) * density
+            }
+
+            val contentRow = LinearLayout(appContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+
+            val iconBadge = TextView(appContext).apply {
+                this.text = resolveIconGlyph(iconShapeName)
+                textSize = (12.5f * sizeScale).coerceIn(10.5f, 16f)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = if (shapeIndex == 2) GradientDrawable.RECTANGLE else GradientDrawable.OVAL
+                    if (shapeIndex == 2) cornerRadius = 7f * density
+                    setColor(iconColor)
+                }
+            }
+            contentRow.addView(
+                iconBadge,
+                LinearLayout.LayoutParams(badgeSize, badgeSize).apply {
+                    marginEnd = (8 * density).toInt()
+                }
+            )
+
+            val wirdReserve = if (isWird) (52 * density).toInt() else 0
+            bodyView.maxWidth = (maxCardWidth - badgeSize - wirdReserve - (padH * 2) - (12 * density).toInt())
+                .coerceAtLeast((130 * density).toInt())
+            contentRow.addView(bodyView)
+
+            if (isWird) {
+                val countBoxSize = (40f * sizeScale.coerceIn(0.85f, 1.15f) * density).toInt()
+                val frame = FrameLayout(appContext)
+                val ring = CircularRingView(
+                    appContext,
+                    fillColor = (border and 0x00FFFFFF) or 0x1A000000,
+                    trackColor = (border and 0x00FFFFFF) or 0x33000000,
+                    ringColor = border,
+                    ringStrokePx = 2.8f * density
+                ).apply {
+                    progressFraction = wirdRemaining.toFloat() / wirdTarget.coerceAtLeast(1).toFloat()
+                }
+                val numView = TextView(appContext).apply {
+                    this.text = "$wirdRemaining"
+                    textSize = (12.5f * sizeScale.coerceIn(0.85f, 1.1f))
+                    setTextColor(border)
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                }
+                frame.addView(ring)
+                frame.addView(numView)
+                countdownRing = ring
+                countdownLabel = numView
+                contentRow.addView(
+                    frame,
+                    LinearLayout.LayoutParams(countBoxSize, countBoxSize).apply {
+                        marginStart = (8 * density).toInt()
+                    }
+                )
+            }
+
+            card.addView(contentRow)
+        }
 
         val wrapperView: View = if (isWird) {
             val inlineRow = LinearLayout(appContext).apply {
@@ -850,7 +1071,7 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
             val laterCol = LinearLayout(appContext).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                setPadding((8 * density).toInt(), 0, 0, 0)
+                setPadding((6 * density).toInt(), 0, 0, 0)
             }
             val laterBtn = TextView(appContext).apply {
                 this.text = "لاحقاً"
@@ -858,7 +1079,7 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
                 setTextColor(border)
                 gravity = Gravity.CENTER
                 typeface = resolveTypeface(fontFamily, true)
-                setPadding((14 * density).toInt(), (7 * density).toInt(), (14 * density).toInt(), (7 * density).toInt())
+                setPadding((12 * density).toInt(), (6 * density).toInt(), (12 * density).toInt(), (6 * density).toInt())
                 background = GradientDrawable().apply {
                     setColor(surface)
                     cornerRadius = 99f * density
@@ -871,11 +1092,10 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
             }
             val closeBtn = TextView(appContext).apply {
                 this.text = "✕"
-                textSize = 12f
+                textSize = 11.5f
                 setTextColor(text)
                 gravity = Gravity.CENTER
                 typeface = Typeface.DEFAULT_BOLD
-                setPadding((8 * density).toInt(), (4 * density).toInt(), (8 * density).toInt(), (4 * density).toInt())
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(surface)
@@ -886,8 +1106,8 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
             laterCol.addView(laterBtn)
             laterCol.addView(
                 closeBtn,
-                LinearLayout.LayoutParams((28 * density).toInt(), (28 * density).toInt()).apply {
-                    topMargin = (6 * density).toInt()
+                LinearLayout.LayoutParams((26 * density).toInt(), (26 * density).toInt()).apply {
+                    topMargin = (5 * density).toInt()
                 }
             )
             inlineRow.addView(laterCol)
@@ -897,8 +1117,13 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
         }
 
         card.setOnClickListener {
+            if (isCircleMedallion) {
+                card.animate().scaleX(0.92f).scaleY(0.92f).setDuration(70L).withEndAction {
+                    card.animate().scaleX(1f).scaleY(1f).setDuration(140L).setInterpolator(OvershootInterpolator()).start()
+                }.start()
+            }
             if (isWird) {
-                decrementWird(appContext, bodyView, countdownRing, countdownLabel, sizeScale)
+                decrementWird(appContext, bodyView, countdownRing, countdownLabel)
             } else if (sectionKey.isNotEmpty()) {
                 openSection(appContext, sectionKey)
                 hideOverlay()
@@ -908,13 +1133,29 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
         }
 
         val rootView: View = if (isHangingThread) {
+            val cordLengthPx = when (placement) {
+                "وسط الشاشة" -> (screenHeightPx * 0.30f).toInt()
+                "أسفل الشاشة" -> (screenHeightPx * 0.62f).toInt()
+                else -> (26 * density).toInt()
+            }
             val hangerWrapper = LinearLayout(appContext).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
+                clipChildren = false
+                clipToPadding = false
+            }
+            val anchorCap = View(appContext).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(border)
+                }
             }
             val cord = View(appContext).apply {
-                background = GradientDrawable().apply {
-                    setColor(border)
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(border, iconColor)
+                ).apply {
+                    cornerRadius = 4f * density
                 }
             }
             val knot = View(appContext).apply {
@@ -925,12 +1166,16 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
                 }
             }
             hangerWrapper.addView(
+                anchorCap,
+                LinearLayout.LayoutParams((8 * density).toInt(), (4 * density).toInt())
+            )
+            hangerWrapper.addView(
                 cord,
-                LinearLayout.LayoutParams((2.5f * density).toInt().coerceAtLeast(2), (32 * density).toInt())
+                LinearLayout.LayoutParams((2.5f * density).toInt().coerceAtLeast(2), cordLengthPx)
             )
             hangerWrapper.addView(
                 knot,
-                LinearLayout.LayoutParams((9 * density).toInt(), (9 * density).toInt()).apply {
+                LinearLayout.LayoutParams((10 * density).toInt(), (10 * density).toInt()).apply {
                     bottomMargin = (-4 * density).toInt()
                 }
             )
@@ -943,7 +1188,45 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
         try {
             overlayView = rootView
             wm.addView(rootView, params)
-            startProgressiveHighlight(bodyView, body, text, progressiveHighlight)
+
+            if (isHangingThread) {
+                rootView.post {
+                    rootView.pivotX = rootView.width / 2f
+                    rootView.pivotY = 0f
+                    ObjectAnimator.ofFloat(
+                        rootView,
+                        "rotation",
+                        -4.2f, 3.6f, -2.2f, 1.5f, -0.7f, 0f
+                    ).apply {
+                        duration = 1900L
+                        interpolator = DecelerateInterpolator()
+                        start()
+                    }
+                }
+            } else if (isCircleMedallion) {
+                rootView.scaleX = 0.72f
+                rootView.scaleY = 0.72f
+                rootView.alpha = 0f
+                AnimatorSet().apply {
+                    playTogether(
+                        ObjectAnimator.ofFloat(rootView, "scaleX", 0.72f, 1.05f, 1f),
+                        ObjectAnimator.ofFloat(rootView, "scaleY", 0.72f, 1.05f, 1f),
+                        ObjectAnimator.ofFloat(rootView, "alpha", 0f, 1f)
+                    )
+                    duration = 380L
+                    interpolator = OvershootInterpolator(1.2f)
+                    start()
+                }
+            }
+
+            startProgressiveHighlight(
+                bodyView = bodyView,
+                fullText = body,
+                originalTextColor = text,
+                highlightColor = highlightColor,
+                wordDelayMs = highlightSpeedMs,
+                enabled = progressiveHighlight
+            )
 
             if (!isWird) {
                 val dismissTask = Runnable { hideOverlay() }
@@ -1006,29 +1289,6 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun actionPill(context: Context, label: String, color: Int, onClick: () -> Unit): View {
-        return TextView(context).apply {
-            text = label
-            textSize = 12f
-            setTextColor(color)
-            gravity = Gravity.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(20, 10, 20, 10)
-            val bg = GradientDrawable().apply {
-                setColor((color and 0x00FFFFFF) or 0x18000000)
-                cornerRadius = 28f
-                setStroke(1, color)
-            }
-            background = bg
-            setOnClickListener { onClick() }
-            val params = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = 6 }
-            layoutParams = params
-        }
-    }
-
     private fun openSection(context: Context, sectionKey: String) {
         val category = when (sectionKey.lowercase()) {
             "morning", "الصباح" -> 1
@@ -1048,8 +1308,7 @@ class DhikrOverlayReceiver : BroadcastReceiver() {
         context: Context,
         bodyView: TextView,
         ring: CircularRingView?,
-        label: TextView?,
-        sizeScale: Float
+        label: TextView?
     ) {
         val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
         val raw = prefs.getString("flutter.wird_countdown_state_v2", null) ?: return
