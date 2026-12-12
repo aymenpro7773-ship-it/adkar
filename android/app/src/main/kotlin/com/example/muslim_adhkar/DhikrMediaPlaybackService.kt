@@ -1,5 +1,6 @@
 package com.example.muslim_adhkar
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,685 +8,454 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.res.AssetFileDescriptor
+import android.database.ContentObserver
 import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.support.v4.media.MediaMetadataCompat
-import android.support.v4.media.session.MediaSessionCompat
-import android.support.v4.media.session.PlaybackStateCompat
+import android.os.SystemClock
+import android.provider.Settings
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import androidx.media.app.NotificationCompat.MediaStyle
+import androidx.core.content.ContextCompat
 import io.flutter.FlutterInjector
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.atomic.AtomicInteger
 
-class DhikrMediaPlaybackService : Service() {
+class AdhanPlaybackService : Service() {
+
     companion object {
-        const val ACTION_PLAY = "com.example.muslim_adhkar.DHIKR_PLAY"
-        const val ACTION_TOGGLE = "com.example.muslim_adhkar.DHIKR_TOGGLE"
-        const val ACTION_STOP = "com.example.muslim_adhkar.DHIKR_STOP"
-        const val ACTION_BACK = "com.example.muslim_adhkar.DHIKR_BACK"
-        const val ACTION_FORWARD = "com.example.muslim_adhkar.DHIKR_FORWARD"
-        const val ACTION_HIDE_NOTIFICATION = "com.example.muslim_adhkar.DHIKR_HIDE_NOTIFICATION"
+        const val ACTION_PLAY = "com.example.muslim_adhkar.PLAY_ADHAN"
+        const val ACTION_STOP = "com.example.muslim_adhkar.STOP_ADHAN"
 
-        private const val CHANNEL_ID = "dhikr_media_playback_v2"
-        private const val NOTIFICATION_ID = 7310
-        private const val SEEK_MS = 15_000
+        const val EXTRA_PRAYER_NAME = "prayer_name"
+        const val EXTRA_PRAYER_TIME = "prayer_time"
+        const val EXTRA_VOLUME = "volume"
+
+        private const val CHANNEL_ID = "adhan_playback_channel"
+        private const val DUA_CHANNEL_ID = "adhan_post_dua_channel"
+        private const val NOTIFICATION_ID = 7301
+        private const val DUA_NOTIFICATION_ID = 7309
+        private const val DUPLICATE_GUARD_MS = 120_000L
+        private const val TEST_GUARD_MS = 3000L
+        private const val VOLUMES_PREF_PREFIX = "flutter.azkari_adhan_volumes_v1_"
+        private const val LAST_SLOT_KEY = "flutter.azkari_last_adhan_slot_v1"
+        private const val LAST_TIME_MS_KEY = "flutter.azkari_last_adhan_time_ms_v1"
 
         @Volatile
-        private var activeService: DhikrMediaPlaybackService? = null
+        var isPlayingNow: Boolean = false
+            private set
 
         @Volatile
-        private var lastPlaybackFailed = false
+        private var activeInstance: AdhanPlaybackService? = null
 
-        fun handleActionFromReceiver(action: String): Boolean {
-            val svc = activeService ?: return false
-            svc.handler.post {
-                svc.dispatchAction(action, null)
+        fun stopActiveInstance(): Boolean {
+            val inst = activeInstance ?: return false
+            inst.mainHandler.post {
+                inst.stopAdhan(showPostDua = true)
             }
             return true
         }
 
-        fun readProgress(): Map<String, Int>? {
-            val svc = activeService ?: return null
-            return svc.progressSnapshot()
-        }
-
-        fun didLastPlaybackFail(): Boolean = lastPlaybackFailed
-
-        fun seekTo(positionMs: Int): Boolean = activeService?.seekToPosition(positionMs) ?: false
-    }
-
-    private var player: MediaPlayer? = null
-    private var activeDescriptor: AssetFileDescriptor? = null
-    private var mediaSession: MediaSessionCompat? = null
-    private var focusRequest: AudioFocusRequest? = null
-    private var title = "مشغل الأذكار"
-    private var assetPath = ""
-
-    private val playbackGeneration = AtomicInteger(0)
-
-    @Volatile
-    private var isPreparing = false
-
-    @Volatile
-    private var isNotificationHidden = false
-
-    private val handler = Handler(Looper.getMainLooper())
-    private val progressTask = object : Runnable {
-        override fun run() {
-            updateMediaSessionState()
-            if (player != null || isPreparing) {
-                handler.postDelayed(this, 1000L)
+        @Synchronized
+        fun claimPrayerSlotIfFresh(
+            context: Context,
+            prayerName: String,
+            prayerTime: String
+        ): Boolean {
+            val cleanName = prayerName.trim()
+            val cleanTime = prayerTime.trim()
+            val slotKey = "$cleanName|$cleanTime"
+            val nowMs = System.currentTimeMillis()
+            return try {
+                val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                val lastKey = prefs.getString(LAST_SLOT_KEY, null)
+                val lastMs = prefs.getLong(LAST_TIME_MS_KEY, 0L)
+                val samePrayerRecent = lastKey != null &&
+                    lastKey.startsWith("$cleanName|") &&
+                    (nowMs - lastMs) in 0L until DUPLICATE_GUARD_MS
+                if ((cleanTime.isNotEmpty() && lastKey == slotKey && (nowMs - lastMs) in 0L until DUPLICATE_GUARD_MS) ||
+                    samePrayerRecent
+                ) {
+                    false
+                } else {
+                    prefs.edit()
+                        .putString(LAST_SLOT_KEY, slotKey)
+                        .putLong(LAST_TIME_MS_KEY, nowMs)
+                        .commit()
+                    true
+                }
+            } catch (_: Exception) {
+                true
             }
         }
     }
+
+    private var mediaPlayer: MediaPlayer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastStartElapsedMs: Long = -10_000L
+    private var lastStartedPrayer: String = ""
+    private var volumeObserver: ContentObserver? = null
+    private var initialAlarmVol = -1
+    private var initialMusicVol = -1
+    private var initialRingVol = -1
 
     override fun onCreate() {
         super.onCreate()
-        activeService = this
-        initMediaSession()
-    }
-
-    private fun initMediaSession() {
-        try {
-            mediaSession?.release()
-            val session = MediaSessionCompat(this, "AzkariMediaSession")
-            session.setCallback(
-                object : MediaSessionCompat.Callback() {
-                    override fun onPlay() {
-                        val p = player ?: return
-                        if (!isPreparing && !p.isPlaying) {
-                            try {
-                                requestAudioFocus()
-                                p.start()
-                                updateMediaSessionState()
-                                if (!isNotificationHidden) updateNotification()
-                            } catch (_: Exception) {
-                            }
-                        }
-                    }
-
-                    override fun onPause() {
-                        val p = player ?: return
-                        if (!isPreparing && p.isPlaying) {
-                            try {
-                                p.pause()
-                                updateMediaSessionState()
-                                if (!isNotificationHidden) updateNotification()
-                            } catch (_: Exception) {
-                            }
-                        }
-                    }
-
-                    override fun onSeekTo(pos: Long) {
-                        seekToPosition(pos.toInt())
-                    }
-
-                    override fun onRewind() {
-                        seekBy(-SEEK_MS)
-                    }
-
-                    override fun onFastForward() {
-                        seekBy(SEEK_MS)
-                    }
-
-                    override fun onStop() {
-                        stopPlayback()
-                    }
-                },
-                handler
-            )
-            session.isActive = true
-            mediaSession = session
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun requestAudioFocus() {
-        try {
-            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
-                    )
-                    .build()
-                focusRequest = req
-                am.requestAudioFocus(req)
-            } else {
-                @Suppress("DEPRECATION")
-                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun abandonAudioFocus() {
-        try {
-            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                focusRequest?.let { am.abandonAudioFocusRequest(it) }
-                focusRequest = null
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun progressSnapshot(): Map<String, Int>? {
-        if (isPreparing) {
-            return mapOf(
-                "positionMs" to 0,
-                "durationMs" to 0,
-                "isPlaying" to 1,
-                "isBuffering" to 1
-            )
-        }
-        val current = player ?: return null
-        return try {
-            mapOf(
-                "positionMs" to current.currentPosition.coerceAtLeast(0),
-                "durationMs" to current.duration.coerceAtLeast(0),
-                "isPlaying" to if (current.isPlaying) 1 else 0,
-                "isBuffering" to 0
-            )
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun seekToPosition(positionMs: Int): Boolean {
-        if (isPreparing) return false
-        val current = player ?: return false
-        return try {
-            val dur = current.duration.coerceAtLeast(0)
-            if (dur <= 0) return false
-            current.seekTo(positionMs.coerceIn(0, dur))
-            updateMediaSessionState()
-            if (!isNotificationHidden) updateNotification()
-            true
-        } catch (_: Exception) {
-            false
-        }
+        activeInstance = this
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        dispatchAction(intent?.action, intent)
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int
+    ): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopAdhan(showPostDua = true)
+                return START_NOT_STICKY
+            }
+
+            ACTION_PLAY -> {
+                val prayerName =
+                    intent.getStringExtra(EXTRA_PRAYER_NAME) ?: "الصلاة"
+                val prayerTime =
+                    intent.getStringExtra(EXTRA_PRAYER_TIME) ?: ""
+                val extraVol = if (intent.hasExtra(EXTRA_VOLUME)) {
+                    intent.getDoubleExtra(EXTRA_VOLUME, -1.0)
+                } else {
+                    -1.0
+                }
+                val resolvedVolume = resolveAdhanVolume(prayerName, extraVol)
+                startAdhan(prayerName, prayerTime, resolvedVolume)
+            }
+        }
         return START_NOT_STICKY
     }
 
-    private fun dispatchAction(action: String?, intent: Intent?) {
-        when (action) {
-            ACTION_PLAY -> {
-                title = intent?.getStringExtra("title")?.takeIf { it.isNotBlank() } ?: "مشغل الأذكار"
-                assetPath = intent?.getStringExtra("assetPath") ?: ""
-                isNotificationHidden = false
-                lastPlaybackFailed = false
-                startPlayback()
+    private fun resolveAdhanVolume(prayerName: String, extraVol: Double): Float {
+        if (extraVol in 0.0..1.0) {
+            return extraVol.toFloat()
+        }
+        try {
+            val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            val key = "$VOLUMES_PREF_PREFIX$prayerName"
+            val raw = prefs.all[key]
+            val saved = when (raw) {
+                is Double -> raw
+                is Float -> raw.toDouble()
+                is Number -> raw.toDouble()
+                is String -> raw.toDoubleOrNull()
+                else -> null
             }
-            ACTION_TOGGLE -> togglePlayback()
-            ACTION_BACK -> seekBy(-SEEK_MS)
-            ACTION_FORWARD -> seekBy(SEEK_MS)
-            ACTION_HIDE_NOTIFICATION -> hideNotificationKeepPlayback()
-            ACTION_STOP -> stopPlayback()
+            if (saved != null && saved in 0.0..1.0) {
+                return saved.toFloat()
+            }
+        } catch (_: Exception) {
+        }
+        return 0.85f
+    }
+
+    private fun openAdhanAssetDescriptor(): AssetFileDescriptor? {
+        val loader = FlutterInjector.instance().flutterLoader()
+        val candidates = listOf(
+            loader.getLookupKeyForAsset("assets/audio/adhan_call.mp3"),
+            "flutter_assets/assets/audio/adhan_call.mp3",
+            "assets/audio/adhan_call.mp3"
+        )
+        for (path in candidates) {
+            try {
+                return assets.openFd(path)
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
+    private fun registerVolumeButtonObserver() {
+        unregisterVolumeButtonObserver()
+        try {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            initialAlarmVol = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+            initialMusicVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            initialRingVol = audioManager.getStreamVolume(AudioManager.STREAM_RING)
+
+            val observer = object : ContentObserver(mainHandler) {
+                override fun onChange(selfChange: Boolean) {
+                    super.onChange(selfChange)
+                    if (!isPlayingNow) return
+                    try {
+                        val curAlarm = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+                        val curMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        val curRing = audioManager.getStreamVolume(AudioManager.STREAM_RING)
+                        if (curAlarm != initialAlarmVol || curMusic != initialMusicVol || curRing != initialRingVol) {
+                            stopAdhan(showPostDua = true)
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer)
+            volumeObserver = observer
+        } catch (_: Exception) {
         }
     }
 
-    private fun startPlayback() {
-        val gen = playbackGeneration.incrementAndGet()
+    private fun unregisterVolumeButtonObserver() {
+        val obs = volumeObserver ?: return
+        try {
+            contentResolver.unregisterContentObserver(obs)
+        } catch (_: Exception) {
+        }
+        volumeObserver = null
+    }
 
-        if (assetPath.isBlank()) {
-            stopPlayback()
+    private fun startAdhan(
+        prayerName: String,
+        prayerTime: String,
+        volume: Float
+    ) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val guardWindow = if (prayerTime.isNotBlank()) DUPLICATE_GUARD_MS else TEST_GUARD_MS
+        if (
+            mediaPlayer?.isPlaying == true &&
+            prayerName == lastStartedPrayer &&
+            (nowElapsed - lastStartElapsedMs) < guardWindow
+        ) {
             return
         }
+        lastStartElapsedMs = nowElapsed
+        lastStartedPrayer = prayerName
 
-        createChannel()
-        releasePlayer()
-        if (mediaSession == null) initMediaSession()
-        mediaSession?.isActive = true
+        createNotificationChannel()
+        val notification = createNotification(prayerName, prayerTime)
 
-        isNotificationHidden = false
-        isPreparing = true
-        lastPlaybackFailed = false
-        updateMediaSessionState()
-
-        val initial = buildNotification()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     NOTIFICATION_ID,
-                    initial,
+                    notification,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                 )
             } else {
-                startForeground(NOTIFICATION_ID, initial)
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification
+                )
             }
         } catch (_: Exception) {
             try {
                 (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-                    .notify(NOTIFICATION_ID, initial)
+                    .notify(NOTIFICATION_ID, notification)
             } catch (_: Exception) {
             }
         }
 
-        handler.removeCallbacks(progressTask)
-        handler.post(progressTask)
+        stopPlayer()
 
-        val trimmed = assetPath.trim()
-        if (trimmed.startsWith("http://", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true)
-        ) {
-            Thread {
-                val resolvedUrl = resolveFinalHttpUrl(trimmed)
-                if (playbackGeneration.get() != gen) return@Thread
-                handler.post {
-                    if (playbackGeneration.get() != gen) return@post
-                    prepareMediaPlayerWithUrl(resolvedUrl, gen)
-                }
-            }.start()
-        } else {
-            prepareMediaPlayerWithAsset(trimmed, gen)
+        val descriptor = openAdhanAssetDescriptor()
+        if (descriptor == null) {
+            mainHandler.post {
+                Toast.makeText(
+                    applicationContext,
+                    "تعذر العثور على ملف صوت الأذان (assets/audio/adhan_call.mp3)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            stopAdhan(showPostDua = false)
+            return
         }
-    }
 
-    private fun resolveFinalHttpUrl(initialUrl: String): String {
-        var currentUrl = initialUrl
-        for (hop in 0 until 8) {
-            var conn: HttpURLConnection? = null
+        val safeVol = volume.coerceIn(0.0f, 1.0f)
+
+        try {
+            mediaPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                setDataSource(
+                    descriptor.fileDescriptor,
+                    descriptor.startOffset,
+                    descriptor.length
+                )
+                setVolume(safeVol, safeVol)
+                setOnCompletionListener {
+                    stopAdhan(showPostDua = true)
+                }
+                setOnErrorListener { _, _, _ ->
+                    stopAdhan(showPostDua = false)
+                    true
+                }
+                prepare()
+                setVolume(safeVol, safeVol)
+                if (safeVol > 0.0f) {
+                    isPlayingNow = true
+                    registerVolumeButtonObserver()
+                    start()
+                } else {
+                    stopAdhan(showPostDua = false)
+                }
+            }
+        } catch (_: Exception) {
+            stopAdhan(showPostDua = false)
+        } finally {
             try {
-                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = false
-                    requestMethod = "GET"
-                    setRequestProperty("Range", "bytes=0-1")
-                    connectTimeout = 10_000
-                    readTimeout = 10_000
-                    setRequestProperty(
-                        "User-Agent",
-                        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Azkari/1.0"
-                    )
-                }
-                val code = conn.responseCode
-                if (code in 300..399) {
-                    val location = conn.getHeaderField("Location") ?: break
-                    currentUrl = URL(URL(currentUrl), location).toString()
-                    continue
-                }
-                return currentUrl
+                descriptor.close()
             } catch (_: Exception) {
-                return currentUrl
-            } finally {
-                try {
-                    conn?.disconnect()
-                } catch (_: Exception) {
-                }
-            }
-        }
-        return currentUrl
-    }
-
-    private fun prepareMediaPlayerWithUrl(targetUrl: String, gen: Int) {
-        if (playbackGeneration.get() != gen) return
-        try {
-            val mp = MediaPlayer()
-            player = mp
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            val headers = hashMapOf(
-                "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Azkari/1.0"
-            )
-            mp.setDataSource(this, android.net.Uri.parse(targetUrl), headers)
-            attachCommonPlayerListeners(mp, gen)
-            mp.prepareAsync()
-        } catch (_: Exception) {
-            if (playbackGeneration.get() == gen) {
-                lastPlaybackFailed = true
-                stopPlayback()
             }
         }
     }
 
-    private fun prepareMediaPlayerWithAsset(rawAssetPath: String, gen: Int) {
-        if (playbackGeneration.get() != gen) return
-        try {
-            val cleanAsset = rawAssetPath.removePrefix("assets/").trim()
-            val loader = FlutterInjector.instance().flutterLoader()
-            val candidates = listOf(
-                loader.getLookupKeyForAsset("assets/$cleanAsset"),
-                "flutter_assets/assets/$cleanAsset",
-                "assets/$cleanAsset"
-            )
-            var descriptor: AssetFileDescriptor? = null
-            for (cand in candidates) {
-                try {
-                    descriptor = assets.openFd(cand)
-                    break
-                } catch (_: Exception) {
-                }
-            }
-            if (descriptor == null) {
-                lastPlaybackFailed = true
-                stopPlayback()
-                return
-            }
-            activeDescriptor = descriptor
-            val mp = MediaPlayer()
-            player = mp
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            mp.setDataSource(
-                descriptor.fileDescriptor,
-                descriptor.startOffset,
-                descriptor.length
-            )
-            attachCommonPlayerListeners(mp, gen)
-            mp.prepareAsync()
-        } catch (_: Exception) {
-            if (playbackGeneration.get() == gen) {
-                lastPlaybackFailed = true
-                closeActiveDescriptor()
-                stopPlayback()
-            }
-        }
-    }
-
-    private fun attachCommonPlayerListeners(mp: MediaPlayer, gen: Int) {
-        mp.setOnPreparedListener { prepared ->
-            if (playbackGeneration.get() != gen || player !== prepared) {
-                try {
-                    prepared.reset()
-                    prepared.release()
-                } catch (_: Exception) {
-                }
-                return@setOnPreparedListener
-            }
-            isPreparing = false
-            lastPlaybackFailed = false
-            closeActiveDescriptor()
-            requestAudioFocus()
-            prepared.start()
-            updateMediaSessionState()
-            if (!isNotificationHidden) updateNotification()
-            handler.removeCallbacks(progressTask)
-            handler.post(progressTask)
-        }
-        mp.setOnCompletionListener { completed ->
-            if (playbackGeneration.get() == gen && player === completed) {
-                stopPlayback()
-            }
-        }
-        mp.setOnErrorListener { errored, _, _ ->
-            if (playbackGeneration.get() == gen && player === errored) {
-                isPreparing = false
-                lastPlaybackFailed = true
-                closeActiveDescriptor()
-                stopPlayback()
-            }
-            true
-        }
-    }
-
-    private fun togglePlayback() {
-        if (isPreparing) return
-        val current = player ?: return
-        try {
-            if (current.isPlaying) {
-                current.pause()
-            } else {
-                requestAudioFocus()
-                current.start()
-            }
-            updateMediaSessionState()
-            if (!isNotificationHidden) updateNotification()
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun seekBy(deltaMs: Int) {
-        if (isPreparing) return
-        val current = player ?: return
-        try {
-            val duration = current.duration.coerceAtLeast(0)
-            if (duration <= 0) return
-            val target = (current.currentPosition + deltaMs).coerceIn(0, duration)
-            current.seekTo(target)
-            updateMediaSessionState()
-            if (!isNotificationHidden) updateNotification()
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun formatMs(ms: Int): String {
-        val totalSec = (ms.coerceAtLeast(0) / 1000)
-        val min = totalSec / 60
-        val sec = totalSec % 60
-        return String.format("%02d:%02d", min, sec)
-    }
-
-    private fun updateMediaSessionState() {
-        val session = mediaSession ?: return
-        val p = player
-        val dur = if (isPreparing) 0L else try {
-            p?.duration?.toLong()?.coerceAtLeast(0L) ?: 0L
-        } catch (_: Exception) {
-            0L
-        }
-        val pos = if (isPreparing) 0L else try {
-            p?.currentPosition?.toLong()?.coerceAtLeast(0L) ?: 0L
-        } catch (_: Exception) {
-            0L
-        }
-        val stateCode = when {
-            isPreparing -> PlaybackStateCompat.STATE_BUFFERING
-            p == null -> PlaybackStateCompat.STATE_STOPPED
-            try { p.isPlaying } catch (_: Exception) { false } -> PlaybackStateCompat.STATE_PLAYING
-            else -> PlaybackStateCompat.STATE_PAUSED
+    private fun createNotification(
+        prayerName: String,
+        prayerTime: String
+    ): Notification {
+        val stopIntent = Intent(this, DhikrMediaActionReceiver::class.java).apply {
+            action = DhikrMediaActionReceiver.ACTION_STOP_ADHAN
         }
 
-        try {
-            session.setMetadata(
-                MediaMetadataCompat.Builder()
-                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
-                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "أذكاري")
-                    .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, dur)
-                    .build()
-            )
-            session.setPlaybackState(
-                PlaybackStateCompat.Builder()
-                    .setActions(
-                        PlaybackStateCompat.ACTION_PLAY or
-                            PlaybackStateCompat.ACTION_PAUSE or
-                            PlaybackStateCompat.ACTION_PLAY_PAUSE or
-                            PlaybackStateCompat.ACTION_SEEK_TO or
-                            PlaybackStateCompat.ACTION_REWIND or
-                            PlaybackStateCompat.ACTION_FAST_FORWARD or
-                            PlaybackStateCompat.ACTION_STOP
-                    )
-                    .setState(
-                        stateCode,
-                        pos,
-                        if (stateCode == PlaybackStateCompat.STATE_PLAYING) 1.0f else 0.0f
-                    )
-                    .build()
-            )
-        } catch (_: Exception) {
-        }
-    }
+        val stopPendingIntent = PendingIntent.getBroadcast(
+            this,
+            7302,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
-    private fun buildNotification(): Notification {
-        val playing = try {
-            isPreparing || player?.isPlaying == true
-        } catch (_: Exception) {
-            false
-        }
-        val duration = if (isPreparing) 0 else try {
-            player?.duration?.coerceAtLeast(0) ?: 0
-        } catch (_: Exception) {
-            0
-        }
-        val position = if (isPreparing) 0 else try {
-            player?.currentPosition?.coerceAtLeast(0) ?: 0
-        } catch (_: Exception) {
-            0
-        }
-
-        val timeText = if (duration > 0) "${formatMs(position)} / ${formatMs(duration)}" else "جاري التحضير..."
-        val statusText = "${if (isPreparing) "جاري التحضير" else if (playing) "يعمل الآن" else "متوقف مؤقتاً"} • $timeText"
-
-        val toggleIntent = broadcastIntent(DhikrMediaActionReceiver.ACTION_MEDIA_TOGGLE, 7312)
-        val backIntent = broadcastIntent(DhikrMediaActionReceiver.ACTION_MEDIA_BACK, 7311)
-        val forwardIntent = broadcastIntent(DhikrMediaActionReceiver.ACTION_MEDIA_FORWARD, 7313)
-        val stopIntent = broadcastIntent(DhikrMediaActionReceiver.ACTION_MEDIA_STOP, 7314)
-        val hideIntent = broadcastIntent(DhikrMediaActionReceiver.ACTION_MEDIA_HIDE, 7316)
-
-        val openIntent = packageManager.getLaunchIntentForPackage(packageName)?.let {
+        val openIntent = packageManager.getLaunchIntentForPackage(packageName)
+        val openPendingIntent = openIntent?.let {
             PendingIntent.getActivity(
                 this,
-                7315,
+                7303,
                 it,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         }
 
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(statusText)
-            .setSubText(timeText)
-            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setContentTitle("حان الآن موعد أذان $prayerName")
+            .setContentText(
+                if (prayerTime.isNotEmpty()) "وقت الصلاة: $prayerTime — اضغط إيقاف الأذان أو زر الصوت للإيقاف"
+                else "حان وقت الصلاة — اضغط إيقاف الأذان أو زر الصوت للإيقاف"
+            )
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setOngoing(false)
+            .setOngoing(true)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .setDeleteIntent(hideIntent)
-            .addAction(android.R.drawable.ic_media_rew, "-15 ث", backIntent)
             .addAction(
-                if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-                if (playing) "إيقاف مؤقت" else "استئناف",
-                toggleIntent
+                android.R.drawable.ic_media_pause,
+                "إيقاف الأذان",
+                stopPendingIntent
             )
-            .addAction(android.R.drawable.ic_media_ff, "+15 ث", forwardIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "إخفاء", hideIntent)
-            .addAction(android.R.drawable.ic_delete, "إيقاف", stopIntent)
-
-        mediaSession?.sessionToken?.let { token ->
-            builder.setStyle(
-                MediaStyle()
-                    .setMediaSession(token)
-                    .setShowActionsInCompactView(0, 1, 2)
-            )
-        }
-
-        if (openIntent != null) {
-            builder.setContentIntent(openIntent)
-        }
-
-        return builder.build()
+            .apply {
+                if (openPendingIntent != null) {
+                    setContentIntent(openPendingIntent)
+                }
+            }
+            .build()
     }
 
-    private fun broadcastIntent(actionName: String, requestCode: Int): PendingIntent {
-        val intent = Intent(this, DhikrMediaActionReceiver::class.java).apply {
-            action = actionName
+    private fun showPostAdhanDuaNotification() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
         }
-        return PendingIntent.getBroadcast(
-            this,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    private fun updateNotification() {
-        if (isNotificationHidden) return
         try {
             val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            manager.notify(NOTIFICATION_ID, buildNotification())
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    "مشغل الأذكار",
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    description = "التحكم بتشغيل الأذكار في الخلفية"
-                    setSound(null, null)
-                    enableVibration(false)
-                }
-            )
-        }
-    }
-
-    private fun closeActiveDescriptor() {
-        try {
-            activeDescriptor?.close()
-        } catch (_: Exception) {
-        }
-        activeDescriptor = null
-    }
-
-    private fun releasePlayer() {
-        handler.removeCallbacks(progressTask)
-        val wasPreparing = isPreparing
-        isPreparing = false
-        try {
-            player?.let { p ->
-                if (!wasPreparing) {
-                    try {
-                        if (p.isPlaying) p.stop()
-                    } catch (_: Exception) {
-                    }
-                }
-                try {
-                    p.reset()
-                } catch (_: Exception) {
-                }
-                p.release()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        DUA_CHANNEL_ID,
+                        "دعاء ما بعد الأذان",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    )
+                )
             }
+            val duaText =
+                "اللهم رب هذه الدعوة التامة والصلاة القائمة آت محمداً الوسيلة والفضيلة وابعثه مقاماً محموداً الذي وعدته"
+            val openIntent = packageManager.getLaunchIntentForPackage(packageName)?.let {
+                PendingIntent.getActivity(
+                    this,
+                    7319,
+                    it,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+            val notif = NotificationCompat.Builder(this, DUA_CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle("دعاء بعد الأذان")
+                .setContentText(duaText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(duaText))
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setAutoCancel(true)
+                .apply { if (openIntent != null) setContentIntent(openIntent) }
+                .build()
+            manager.notify(DUA_NOTIFICATION_ID, notif)
         } catch (_: Exception) {
         }
-        player = null
-        closeActiveDescriptor()
     }
 
-    private fun stopPlayback() {
-        playbackGeneration.incrementAndGet()
-        isNotificationHidden = true
-        releasePlayer()
-        abandonAudioFocus()
-        isPreparing = false
-        updateMediaSessionState()
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "أذان الصلاة",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "إشعار تشغيل الأذان"
+                setSound(null, null)
+                enableVibration(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun stopPlayer() {
+        isPlayingNow = false
+        unregisterVolumeButtonObserver()
         try {
-            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID)
+            mediaPlayer?.stop()
         } catch (_: Exception) {
+        }
+        try {
+            mediaPlayer?.release()
+        } catch (_: Exception) {
+        }
+        mediaPlayer = null
+    }
+
+    private fun stopAdhan(showPostDua: Boolean = true) {
+        val wasActive = isPlayingNow || mediaPlayer != null
+        lastStartedPrayer = ""
+        stopPlayer()
+        try {
+            DhikrOverlayService.hideActiveOverlay()
+        } catch (_: Exception) {
+        }
+        try {
+            val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            manager.cancel(NOTIFICATION_ID)
+        } catch (_: Exception) {
+        }
+        if (showPostDua && wasActive) {
+            showPostAdhanDuaNotification()
         }
         try {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -694,34 +464,9 @@ class DhikrMediaPlaybackService : Service() {
         stopSelf()
     }
 
-    private fun hideNotificationKeepPlayback() {
-        isNotificationHidden = true
-        handler.removeCallbacks(progressTask)
-        try {
-            mediaSession?.isActive = false
-        } catch (_: Exception) {
-        }
-        try {
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
-        } catch (_: Exception) {
-        }
-        try {
-            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-                .cancel(NOTIFICATION_ID)
-        } catch (_: Exception) {
-        }
-    }
-
     override fun onDestroy() {
-        releasePlayer()
-        abandonAudioFocus()
-        try {
-            mediaSession?.isActive = false
-            mediaSession?.release()
-        } catch (_: Exception) {
-        }
-        mediaSession = null
-        if (activeService === this) activeService = null
+        stopPlayer()
+        if (activeInstance === this) activeInstance = null
         super.onDestroy()
     }
 }
