@@ -1,0 +1,48 @@
+name: Unzip Project to Repo
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Find and extract ZIP into repository
+        shell: bash
+        run: |
+          zip_file=$(find . -maxdepth 4 -name "*.zip" | head -n 1)
+          if [ -z "$zip_file" ]; then
+            echo "No .zip file found."
+            exit 1
+          fi
+          echo "Extracting: $zip_file"
+          unzip -q -o "$zip_file" -d extracted_proj
+          pubspec_path=$(find extracted_proj -maxdepth 3 -name "pubspec.yaml" | head -n 1)
+          if [ -n "$pubspec_path" ]; then
+            proj_root=$(dirname "$pubspec_path")
+          else
+            proj_root="extracted_proj"
+          fi
+          rm -rf "$proj_root/.github"
+          cp -r "$proj_root"/. ./
+          rm -rf extracted_proj
+          rm -f "$zip_file"
+
+      - name: Commit and push extracted files
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "Extract project files from zip"
+            git push
+          fi
