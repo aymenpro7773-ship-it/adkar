@@ -1,0 +1,17 @@
+-keep class com.example.muslim_adhkar.** { *; }
+-keep class io.flutter.** { *; }
+-keep class com.dexterous.** { *; }
+-keep class com.google.gson.** { *; }
+-keep class com.baseflow.** { *; }
+-keep class xyz.luan.** { *; }
+-keep class dev.fluttercommunity.** { *; }
+-keepattributes Signature
+-keepattributes InnerClasses,EnclosingMethod
+-keepattributes *Annotation*
+-dontwarn io.flutter.embedding.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**
+-dontwarn com.google.android.play.core.**
+-keep class androidx.media.** { *; }
+-keep class android.support.v4.media.** { *; }

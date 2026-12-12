@@ -1,0 +1,47 @@
+name: muslim_adhkar
+description: تطبيق الأذكار والقصص والمسبحة والإشعارات المنبثقة.
+publish_to: 'none'
+version: 1.0.1+2
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  google_fonts: ^6.2.1
+  shared_preferences: ^2.3.2
+  flutter_local_notifications: ^17.2.3
+  timezone: ^0.9.4
+  share_plus: ^10.0.2
+  audioplayers: ^6.0.0
+  path_provider: ^2.1.4
+  flutter_compass: ^0.8.1
+  geolocator: ^13.0.2
+
+dependency_overrides:
+  geolocator_android: 4.6.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.3
+
+flutter_launcher_icons:
+  android: "launcher_icon"
+  ios: false
+  image_path: "assets/icon/app_icon.png"
+  min_sdk_android: 21
+  adaptive_icon_background: "#0F766E"
+  adaptive_icon_foreground: "assets/icon/app_icon.png"
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/data/adhkar.json
+    - assets/audio/morning_adhkar.mp3
+    - assets/audio/evening_adhkar.mp3
+    - assets/audio/ruqyah.mp3
+    - assets/audio/kahf_dibrov.mp3
+    - assets/audio/adhan_call.mp3

@@ -1,0 +1,34 @@
+{
+  "categories": [
+    {
+      "key": "quran_duas",
+      "title": "أدعية قرآنية",
+      "audioTitle": "أدعية قرآنية مختارة",
+      "audioOptions": [
+        {
+          "id": "quran_duas_r1",
+          "reciterName": "حصن المسلم — دعاء الكرب",
+          "title": "أدعية قرآنية ومأثورة",
+          "source": "https://www.hisnmuslim.com/audio/ar/ar_7esn_AlMoslem_by_Doors_036.mp3"
+        }
+      ]
+    }
+  ],
+  "reciters": {},
+  "items": [
+    {
+      "id": "open_q_1",
+      "categoryKey": "quran_duas",
+      "text": "رَبَّنَا آتِنَا فِي الدُّنْيَا حَسَنَةً وَفِي الْآخِرَةِ حَسَنَةً وَقِنَا عَذَابَ النَّارِ.",
+      "count": 3,
+      "reward": "من جوامع الدعاء في القرآن الكريم"
+    },
+    {
+      "id": "open_q_2",
+      "categoryKey": "quran_duas",
+      "text": "رَبَّنَا لَا تُزِغْ قُلُوبَنَا بَعْدَ إِذْ هَدَيْتَنَا وَهَبْ لَنَا مِنْ لَدُنْكَ رَحْمَةً ۚ إِنَّكَ أَنْتَ الْوَهَّابُ.",
+      "count": 3,
+      "reward": "آل عمران: ٨"
+    }
+  ]
+}

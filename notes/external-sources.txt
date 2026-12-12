@@ -1,0 +1,1 @@
+Quran verse API used for full Uthmani text: https://api.quran.com/api/v4/verses/by_chapter/{chapter}?fields=text_uthmani&per_page=300

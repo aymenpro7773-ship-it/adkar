@@ -1,0 +1,3 @@
+ملاحظة البناء:
+المشروع المرفق هو مشروع Flutter. لم يتضمن ملف ZIP الأصلي ملفات Gradle الأساسية (مثل settings.gradle و build.gradle و gradle wrapper)، كما أن بيئة إعداد هذا الأرشيف لا تحتوي Flutter SDK أو Android SDK. لذلك لم يتم إنتاج APK ولم يتم اختباره. افتح المجلد عبر Flutter، أعد توليد ملفات Android إن لزم (flutter create --platforms=android .)، ثم نفّذ flutter pub get و flutter build apk --release بعد مراجعة إعدادات المشروع.
+تم ضغط الملفات الصوتية إلى أحادي القناة 24kHz بمعدل 56kbps لتقليل الحجم.
