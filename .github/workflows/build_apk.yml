@@ -1,7 +1,11 @@
-name: Extract and Build APK
+name: Extract Project and Build APK
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "*.zip"
+      - ".github/workflows/build.yml"
 
 permissions:
   contents: write
@@ -28,40 +32,61 @@ jobs:
           flutter-version: "3.24.0"
           channel: stable
 
-      - name: Extract Project ZIP
+      - name: Find and Extract ZIP
         shell: bash
         run: |
           set -e
 
+          echo "Searching for ZIP archive..."
+
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: ZIP file not found"
+            echo "ERROR: ZIP archive not found"
             exit 1
           fi
 
-          mkdir -p extracted
-          unzip -o "$ZIP_FILE" -d extracted
+          echo "Found archive: $ZIP_FILE"
 
-          PROJECT_FILE=$(find extracted -name pubspec.yaml -type f | head -n 1)
+          mkdir -p extracted_project
 
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: pubspec.yaml not found"
+          unzip -o "$ZIP_FILE" -d extracted_project
+
+          echo "Searching for Flutter project..."
+
+          PUBSPEC=$(find extracted_project -type f -name pubspec.yaml | head -n 1)
+
+          if [ -z "$PUBSPEC" ]; then
+            echo "ERROR: pubspec.yaml not found inside archive"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          PROJECT_DIR=$(dirname "$PUBSPEC")
+
+          echo "Flutter project found: $PROJECT_DIR"
 
           rsync -a \
             --exclude=".git" \
-            --exclude=".github" \
+            --exclude=".dart_tool" \
+            --exclude="build" \
             "$PROJECT_DIR"/ ./
 
-          rm -rf extracted
+          rm -rf extracted_project
 
-          echo "Project extracted successfully"
+          if [ ! -f pubspec.yaml ]; then
+            echo "ERROR: Extraction failed"
+            exit 1
+          fi
 
-      - name: Save Extracted Files
+          echo "SUCCESS: Project extracted"
+
+          echo "Project folders:"
+          find . -maxdepth 2 -type d \
+            -not -path "./.git*" \
+            -not -path "./.github*" \
+            | head -n 100
+
+      - name: Save Extracted Project to GitHub
         shell: bash
         run: |
           set -e
@@ -71,31 +96,47 @@ jobs:
 
           git add -A
 
-          if ! git diff --cached --quiet; then
-            git commit -m "Extract Flutter project"
-            git push
+          if git diff --cached --quiet; then
+            echo "No new files to save"
+          else
+            git commit -m "Extract Flutter project files"
+            git push origin HEAD:${GITHUB_REF_NAME}
           fi
 
-      - name: Install Android SDK
+      - name: Install Android SDK 35
         run: |
           yes | sdkmanager --licenses
           sdkmanager "platforms;android-35"
           sdkmanager "build-tools;35.0.0"
 
-      - name: Get Dependencies
+      - name: Get Flutter Dependencies
         run: flutter pub get
 
-      - name: Analyze Project
-        continue-on-error: true
-        run: flutter analyze --no-pub
+      - name: Analyze Flutter Project
+        shell: bash
+        run: |
+          flutter analyze --no-pub 2>&1 | tee analyze.log || true
 
       - name: Build ARM64 APK
-        run: flutter build apk --release --target-platform android-arm64
+        shell: bash
+        run: |
+          set -o pipefail
+          flutter build apk --release --target-platform android-arm64 2>&1 | tee build.log
 
-      - name: Upload APK
+      - name: Upload Build Logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Azhkari-APK
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: Build-Logs
+          path: |
+            analyze.log
+            build.log
           if-no-files-found: ignore
+
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Azhkari-ARM64-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
