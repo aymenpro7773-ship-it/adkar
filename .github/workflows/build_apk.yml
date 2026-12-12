@@ -17,6 +17,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref_name }}
           fetch-depth: 0
 
       - name: Setup Java
@@ -30,6 +31,11 @@ jobs:
         with:
           flutter-version: "3.24.0"
           channel: stable
+
+      - name: Install Required Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unzip rsync
 
       - name: Find and Extract ZIP
         shell: bash
@@ -45,11 +51,13 @@ jobs:
             exit 1
           fi
 
-          echo "Found: $ZIP_FILE"
+          echo "Found archive: $ZIP_FILE"
 
           mkdir -p extracted_project
 
           unzip -o "$ZIP_FILE" -d extracted_project
+
+          echo "Searching for pubspec.yaml..."
 
           PUBSPEC=$(find extracted_project -type f -name pubspec.yaml | head -n 1)
 
@@ -60,7 +68,7 @@ jobs:
 
           PROJECT_DIR=$(dirname "$PUBSPEC")
 
-          echo "Flutter project: $PROJECT_DIR"
+          echo "Flutter project found: $PROJECT_DIR"
 
           rsync -a \
             --exclude=".git" \
@@ -72,11 +80,16 @@ jobs:
           rm -rf extracted_project
 
           if [ ! -f pubspec.yaml ]; then
-            echo "ERROR: Project extraction failed"
+            echo "ERROR: Extraction failed"
             exit 1
           fi
 
           echo "SUCCESS: Project extracted"
+
+          echo "Extracted folders:"
+          find . -maxdepth 2 -type d \
+            -not -path "./.git*" \
+            | head -n 100
 
       - name: Save Extracted Files to GitHub
         shell: bash
@@ -95,10 +108,25 @@ jobs:
           else
             git commit -m "Extract Flutter project files"
 
-            git push origin HEAD:${GITHUB_REF_NAME}
+            echo "Fetching latest repository changes..."
+
+            git fetch origin "${GITHUB_REF_NAME}"
+
+            echo "Integrating latest changes..."
+
+            git rebase "origin/${GITHUB_REF_NAME}"
+
+            echo "Pushing extracted files..."
+
+            git push origin HEAD:"${GITHUB_REF_NAME}"
           fi
 
           echo "Project files saved successfully"
+
+      - name: Verify Project
+        run: |
+          test -f pubspec.yaml
+          echo "Flutter project verified"
 
       - name: Install Android SDK 35
         run: |
