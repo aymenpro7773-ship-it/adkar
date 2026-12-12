@@ -5,7 +5,6 @@ on:
   push:
     paths:
       - "*.zip"
-      - ".github/workflows/build_apk.yml"
 
 permissions:
   contents: write
@@ -46,27 +45,26 @@ jobs:
             exit 1
           fi
 
-          echo "Found archive: $ZIP_FILE"
+          echo "Found: $ZIP_FILE"
 
           mkdir -p extracted_project
 
           unzip -o "$ZIP_FILE" -d extracted_project
 
-          echo "Searching for Flutter project..."
-
           PUBSPEC=$(find extracted_project -type f -name pubspec.yaml | head -n 1)
 
           if [ -z "$PUBSPEC" ]; then
-            echo "ERROR: pubspec.yaml not found inside archive"
+            echo "ERROR: pubspec.yaml not found"
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$PUBSPEC")
 
-          echo "Flutter project found: $PROJECT_DIR"
+          echo "Flutter project: $PROJECT_DIR"
 
           rsync -a \
             --exclude=".git" \
+            --exclude=".github" \
             --exclude=".dart_tool" \
             --exclude="build" \
             "$PROJECT_DIR"/ ./
@@ -74,19 +72,13 @@ jobs:
           rm -rf extracted_project
 
           if [ ! -f pubspec.yaml ]; then
-            echo "ERROR: Extraction failed"
+            echo "ERROR: Project extraction failed"
             exit 1
           fi
 
           echo "SUCCESS: Project extracted"
 
-          echo "Project folders:"
-          find . -maxdepth 2 -type d \
-            -not -path "./.git*" \
-            -not -path "./.github*" \
-            | head -n 100
-
-      - name: Save Extracted Project to GitHub
+      - name: Save Extracted Files to GitHub
         shell: bash
         run: |
           set -e
@@ -96,12 +88,17 @@ jobs:
 
           git add -A
 
+          git reset -q HEAD -- .github/workflows/build_apk.yml
+
           if git diff --cached --quiet; then
             echo "No new files to save"
           else
             git commit -m "Extract Flutter project files"
+
             git push origin HEAD:${GITHUB_REF_NAME}
           fi
+
+          echo "Project files saved successfully"
 
       - name: Install Android SDK 35
         run: |
@@ -115,19 +112,24 @@ jobs:
       - name: Analyze Flutter Project
         shell: bash
         run: |
-          flutter analyze --no-pub 2>&1 | tee analyze.log || true
+          flutter analyze --no-pub > analyze.log 2>&1 || true
+          cat analyze.log
 
       - name: Build ARM64 APK
         shell: bash
         run: |
           set -o pipefail
-          flutter build apk --release --target-platform android-arm64 2>&1 | tee build.log
+
+          flutter build apk \
+            --release \
+            --target-platform android-arm64 \
+            2>&1 | tee build.log
 
       - name: Upload Build Logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Build-Logs
+          name: Flutter-Build-Logs
           path: |
             analyze.log
             build.log
