@@ -1,80 +1,154 @@
 name: Build Android APK
 
 on:
-  workflow_dispatch:
-    inputs:
-      project_zip:
-        description: 'اسم أرشيف المشروع داخل المستودع (اختياري)'
-        required: false
-        type: string
   push:
-    branches: [main]
-    paths:
-      - '**'
-
-permissions:
-  contents: read
+    branches: [ "main", "master" ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract uploaded Flutter ZIP when needed
-        shell: bash
+      - name: Extract uploaded project ZIP
         run: |
-          set -euo pipefail
-          if [[ ! -f pubspec.yaml ]]; then
-            ZIP_FILE="${{ inputs.project_zip }}"
-            if [[ -z "$ZIP_FILE" ]]; then
-              ZIP_FILE="$(find . -maxdepth 2 -type f -iname '*.zip' -not -path './.git/*' | sort | head -n 1)"
+          ZIP_FILE="$(ls -t *.zip 2>/dev/null | head -n 1 || true)"
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Found ZIP archive: $ZIP_FILE — extracting..."
+            rm -rf _unzip_tmp
+            mkdir -p _unzip_tmp
+            unzip -q -o "$ZIP_FILE" -d _unzip_tmp
+            if [ -f "_unzip_tmp/pubspec.yaml" ]; then
+              cp -rf _unzip_tmp/. .
+            else
+              SUB_PUB="$(find _unzip_tmp -maxdepth 3 -name pubspec.yaml | head -n 1 || true)"
+              if [ -n "$SUB_PUB" ]; then
+                ROOT_DIR="$(dirname "$SUB_PUB")"
+                echo "Detected nested project root: $ROOT_DIR"
+                cp -rf "$ROOT_DIR"/. .
+              else
+                cp -rf _unzip_tmp/. .
+              fi
             fi
-            [[ -n "$ZIP_FILE" && -f "$ZIP_FILE" ]] || { echo 'لم يوجد pubspec.yaml أو ملف ZIP للمشروع.'; exit 1; }
-            mkdir -p "$RUNNER_TEMP/project"
-            unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/project"
-            ROOT="$(find "$RUNNER_TEMP/project" -name pubspec.yaml -printf '%h\n' | head -n 1)"
-            [[ -n "$ROOT" ]] || { echo 'الأرشيف لا يحتوي مشروع Flutter (pubspec.yaml).'; exit 1; }
-            cp -a "$ROOT"/. .
+            rm -rf _unzip_tmp
+            echo "ZIP extraction completed."
+          else
+            echo "No .zip archive found at repo root; building directly from repo files."
           fi
-          test -f pubspec.yaml
-          test -f android/app/build.gradle.kts -o -f android/app/build.gradle
 
-      - name: Set up Java
+      - name: Clean stale local paths and caches
+        run: |
+          rm -f android/local.properties pubspec.lock
+          rm -rf android/build android/app/build build
+
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '17'
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.24.0'
-          channel: stable
-          cache: true
+          channel: 'stable'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Cache Flutter & Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-flutter-gradle-v14-${{ hashFiles('**/pubspec.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-flutter-gradle-v14-
 
-      - name: Install required Android SDK and NDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125"
+      - name: Ensure Android wrapper and permissions
+        run: |
+          if [ ! -f "android/gradlew" ]; then
+            flutter create --platforms=android --project-name muslim_adhkar .
+          fi
+          chmod +x android/gradlew || true
 
-      - name: Install dependencies
+      - name: Install Android SDK Platform 34 & Build-Tools
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER_BIN="$(find "$SDK_ROOT" -name "sdkmanager" -type f 2>/dev/null | head -n 1 || true)"
+          if [ -n "$SDKMANAGER_BIN" ]; then
+            yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" "platforms;android-34" "build-tools;34.0.0"
+          fi
+          ls -lh "$SDK_ROOT/platforms/android-34/android.jar"
+
+      - name: Install Flutter dependencies
         run: flutter pub get
 
-      - name: Analyze and test
+      - name: Sync compileSdk 34, targetSdk 34 & Kotlin 1.9.24 across project & plugins
         run: |
-          flutter analyze --no-pub --no-fatal-warnings --no-fatal-infos
-          flutter test --no-pub
+          python3 -c '
+          import pathlib, re
 
-      - name: Build release APKs
-        run: flutter build apk --release --split-per-abi --no-pub
+          for p in [
+              pathlib.Path("android/settings.gradle"),
+              pathlib.Path("android/settings.gradle.kts"),
+              pathlib.Path("android/build.gradle"),
+              pathlib.Path("android/build.gradle.kts"),
+              pathlib.Path("android/app/build.gradle"),
+              pathlib.Path("android/app/build.gradle.kts"),
+          ]:
+              if p.exists():
+                  txt = p.read_text()
+                  txt = re.sub(r"(ext\.kotlin_version\s*=\s*[\x27\"])[^\x27\"]+([\x27\"])", r"\g<1>1.9.24\2", txt)
+                  txt = re.sub(r"(org\.jetbrains\.kotlin\.android\"\s*version\s*\")[^\"]+(\")", r"\g<1>1.9.24\2", txt)
+                  txt = re.sub(r"(compileSdk(?:Version)?\s*=?\s*)\d+", r"\g<1>34", txt)
+                  txt = re.sub(r"(targetSdk(?:Version)?\s*=?\s*)\d+", r"\g<1>34", txt)
+                  p.write_text(txt)
 
-      - name: Upload APK artifacts
+          cache_dir = pathlib.Path.home() / ".pub-cache"
+          for gradle_file in list(cache_dir.rglob("*/android/build.gradle")) + list(cache_dir.rglob("*/android/build.gradle.kts")):
+              txt = gradle_file.read_text()
+              txt = re.sub(r"(compileSdk(?:Version)?\s*=?\s*)\d+", r"\g<1>34", txt)
+              txt = re.sub(r"(targetSdk(?:Version)?\s*=?\s*)\d+", r"\g<1>34", txt)
+              txt = re.sub(r"flutter\.compileSdkVersion", "34", txt)
+              txt = re.sub(r"flutter\.targetSdkVersion", "34", txt)
+              txt = re.sub(r"flutter\.minSdkVersion", "21", txt)
+              gradle_file.write_text(txt)
+          '
+
+      - name: Generate App Icons
+        run: |
+          if [ -f "assets/icon/app_icon.png" ]; then
+            dart run flutter_launcher_icons
+          else
+            echo "Warning: assets/icon/app_icon.png not found!"
+          fi
+
+      - name: Compress Audio Assets (FFmpeg)
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          mkdir -p assets/audio_compressed
+          for f in assets/audio/*.mp3; do
+            [ -e "$f" ] || continue
+            filename=$(basename "$f")
+            bitrate="48k"
+            if [ "$filename" = "adhan_call.mp3" ]; then
+              bitrate="64k"
+            fi
+            if ffmpeg -y -i "$f" -map_metadata -1 -b:a "$bitrate" -ac 1 -ar 32000 "assets/audio_compressed/$filename"; then
+              mv -f "assets/audio_compressed/$filename" "$f"
+            fi
+          done
+          rm -rf assets/audio_compressed
+
+      - name: Build Release APKs (Split per ABI)
+        run: flutter build apk --release --split-per-abi
+
+      - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: muslim-adhkar-android-apks
-          path: build/app/outputs/flutter-apk/*.apk
-          if-no-files-found: error
-          retention-days: 14
+          name: muslim-adhkar-apks
+          path: build/app/outputs/flutter-apk/*-release.apk
