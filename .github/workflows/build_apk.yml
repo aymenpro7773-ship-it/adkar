@@ -5,7 +5,7 @@ on:
   push:
     paths:
       - "*.zip"
-      - ".github/workflows/build.yml"
+      - ".github/workflows/build_apk.yml"
 
 permissions:
   contents: write
