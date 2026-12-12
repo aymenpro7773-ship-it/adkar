@@ -1,260 +1,168 @@
-name: AZHKARI - Auto Extract and Build APK
+name: Build Android APK
 
 on:
   push:
-    branches:
-      - main
-    paths:
-      - '.github/workflows/**'
-      - '*.zip'
-
+    branches: [ "main", "master" ]
   workflow_dispatch:
-
-permissions:
-  contents: write
-
-concurrency:
-  group: azhkari-build
-  cancel-in-progress: false
 
 jobs:
   build:
-    name: Extract, Save and Build ARM64 APK
     runs-on: ubuntu-latest
 
     steps:
-      # 1 - DOWNLOAD REPOSITORY
-      - name: 01 - Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-          persist-credentials: true
 
-      # 2 - INSTALL JAVA
-      - name: 02 - Setup Java 17
+      - name: Extract uploaded project ZIP
+        run: |
+          ZIP_FILE="$(ls -t *.zip 2>/dev/null | head -n 1 || true)"
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Found ZIP archive: $ZIP_FILE — extracting..."
+            rm -rf _unzip_tmp
+            mkdir -p _unzip_tmp
+            unzip -q -o "$ZIP_FILE" -d _unzip_tmp
+            if [ -f "_unzip_tmp/pubspec.yaml" ]; then
+              cp -rf _unzip_tmp/. .
+            else
+              SUB_PUB="$(find _unzip_tmp -maxdepth 3 -name pubspec.yaml | head -n 1 || true)"
+              if [ -n "$SUB_PUB" ]; then
+                ROOT_DIR="$(dirname "$SUB_PUB")"
+                echo "Detected nested project root: $ROOT_DIR"
+                cp -rf "$ROOT_DIR"/. .
+              else
+                cp -rf _unzip_tmp/. .
+              fi
+            fi
+            rm -rf _unzip_tmp
+            echo "ZIP extraction completed."
+          else
+            echo "No .zip archive found at repo root; building directly from repo files."
+          fi
+
+      - name: Clean stale local paths and caches
+        run: |
+          rm -f android/local.properties pubspec.lock
+          rm -rf android/build android/app/build build
+
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '17'
 
-      # 3 - INSTALL FLUTTER
-      - name: 03 - Setup Flutter
+      - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.24.0'
-          channel: stable
-          cache: true
+          channel: 'stable'
 
-      # 4 - PREPARE LOGS
-      - name: 04 - Prepare Build Logs
+      - name: Cache Flutter & Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-flutter-gradle-v14-${{ hashFiles('**/pubspec.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-flutter-gradle-v14-
+
+      - name: Ensure Android wrapper and permissions
         run: |
-          mkdir -p build_logs
-          echo "AZHKARI BUILD STARTED" > build_logs/status.txt
-          date -u >> build_logs/status.txt
-
-      # 5 - FIND ZIP FILE
-      - name: 05 - Find Project ZIP
-        id: zip
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)"
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No ZIP file found in repository root."
-            exit 1
+          if [ ! -f "android/gradlew" ]; then
+            flutter create --platforms=android --project-name muslim_adhkar .
           fi
+          chmod +x android/gradlew || true
 
-          echo "ZIP_FILE=$ZIP_FILE" >> "$GITHUB_ENV"
-          echo "Found ZIP: $ZIP_FILE"
-
-      # 6 - EXTRACT FLUTTER PROJECT
-      - name: 06 - Extract Flutter Project
-        shell: bash
+      - name: Install Android SDK Platform 34 & Build-Tools
         run: |
-          set -euo pipefail
-
-          TEMP_DIR="$RUNNER_TEMP/azhkari_project"
-
-          mkdir -p "$TEMP_DIR"
-
-          unzip -q "$ZIP_FILE" -d "$TEMP_DIR"
-
-          PUBSPEC_FILE="$(find "$TEMP_DIR" -type f -name pubspec.yaml | head -n 1)"
-
-          if [ -z "$PUBSPEC_FILE" ]; then
-            echo "ERROR: pubspec.yaml not found in ZIP."
-            exit 1
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER_BIN="$(find "$SDK_ROOT" -name "sdkmanager" -type f 2>/dev/null | head -n 1 || true)"
+          if [ -n "$SDKMANAGER_BIN" ]; then
+            yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" "platforms;android-34" "build-tools;34.0.0"
           fi
+          ls -lh "$SDK_ROOT/platforms/android-34/android.jar"
 
-          PROJECT_DIR="$(dirname "$PUBSPEC_FILE")"
+      - name: Install Flutter dependencies
+        run: flutter pub get
 
-          echo "Project directory: $PROJECT_DIR"
-
-          rsync -a \
-            --exclude='.git/' \
-            --exclude='.github/' \
-            "$PROJECT_DIR/" "$GITHUB_WORKSPACE/"
-
-          if [ ! -f pubspec.yaml ]; then
-            echo "ERROR: Flutter project extraction failed."
-            exit 1
-          fi
-
-          echo "Project extracted successfully."
-
-          find . -maxdepth 2 -type f | head -n 100
-
-      # 7 - SAVE PROJECT PERMANENTLY
-      - name: 07 - Save Extracted Project to GitHub
-        shell: bash
+      - name: Sync compileSdk 34, targetSdk 34 & Kotlin 1.9.24 across project & plugins
         run: |
-          set -euo pipefail
+          python3 -c '
+          import pathlib, re
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for p in [
+              pathlib.Path("android/settings.gradle"),
+              pathlib.Path("android/settings.gradle.kts"),
+              pathlib.Path("android/build.gradle"),
+              pathlib.Path("android/build.gradle.kts"),
+              pathlib.Path("android/app/build.gradle"),
+              pathlib.Path("android/app/build.gradle.kts"),
+          ]:
+              if p.exists():
+                  txt = p.read_text()
+                  txt = re.sub(r"(ext\.kotlin_version\s*=\s*[\x27\"])[^\x27\"]+([\x27\"])", r"\g<1>1.9.24\2", txt)
+                  txt = re.sub(r"(org\.jetbrains\.kotlin\.android\"\s*version\s*\")[^\"]+(\")", r"\g<1>1.9.24\2", txt)
+                  txt = re.sub(r"(compileSdk(?:Version)?\s*=?\s*)\d+", r"\g<1>34", txt)
+                  txt = re.sub(r"(targetSdk(?:Version)?\s*=?\s*)\d+", r"\g<1>34", txt)
+                  p.write_text(txt)
 
-          git add -A
+          cache_dir = pathlib.Path.home() / ".pub-cache"
+          for gradle_file in list(cache_dir.rglob("*/android/build.gradle")) + list(cache_dir.rglob("*/android/build.gradle.kts")):
+              txt = gradle_file.read_text()
+              txt = re.sub(r"(compileSdk(?:Version)?\s*=?\s*)\d+", r"\g<1>34", txt)
+              txt = re.sub(r"(targetSdk(?:Version)?\s*=?\s*)\d+", r"\g<1>34", txt)
+              txt = re.sub(r"flutter\.compileSdkVersion", "34", txt)
+              txt = re.sub(r"flutter\.targetSdkVersion", "34", txt)
+              txt = re.sub(r"flutter\.minSdkVersion", "21", txt)
+              gradle_file.write_text(txt)
 
-          if git diff --cached --quiet; then
-            echo "No new changes to save."
+          pg = pathlib.Path("android/app/proguard-rules.pro")
+          pg_txt = pg.read_text() if pg.exists() else ""
+          for rule in [
+              "-dontwarn com.google.android.play.core.**",
+              "-dontwarn io.flutter.embedding.**",
+              "-dontwarn com.google.errorprone.annotations.**",
+              "-dontwarn javax.annotation.**",
+              "-dontwarn org.codehaus.mojo.animal_sniffer.**",
+          ]:
+              if rule not in pg_txt:
+                  pg_txt += ("\n" if pg_txt and not pg_txt.endswith("\n") else "") + rule + "\n"
+          pg.parent.mkdir(parents=True, exist_ok=True)
+          pg.write_text(pg_txt)
+          '
+
+      - name: Generate App Icons
+        run: |
+          if [ -f "assets/icon/app_icon.png" ]; then
+            dart run flutter_launcher_icons
           else
-            git commit -m "Save extracted Flutter project"
+            echo "Warning: assets/icon/app_icon.png not found!"
           fi
 
-          BRANCH="main"
-          SAVED=false
-
-          for ATTEMPT in 1 2 3 4 5; do
-            echo "=================================="
-            echo "GITHUB SAVE ATTEMPT: $ATTEMPT"
-            echo "=================================="
-
-            git fetch origin "$BRANCH"
-
-            git rebase "origin/$BRANCH"
-
-            if git push origin HEAD:"$BRANCH"; then
-              SAVED=true
-              echo "PROJECT SAVED SUCCESSFULLY."
-              break
+      - name: Compress Audio Assets (FFmpeg)
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          mkdir -p assets/audio_compressed
+          for f in assets/audio/*.mp3; do
+            [ -e "$f" ] || continue
+            filename=$(basename "$f")
+            bitrate="48k"
+            if [ "$filename" = "adhan_call.mp3" ]; then
+              bitrate="64k"
             fi
-
-            echo "Push failed. Retrying..."
-            sleep 5
+            if ffmpeg -y -i "$f" -map_metadata -1 -b:a "$bitrate" -ac 1 -ar 32000 "assets/audio_compressed/$filename"; then
+              mv -f "assets/audio_compressed/$filename" "$f"
+            fi
           done
+          rm -rf assets/audio_compressed
 
-          if [ "$SAVED" != "true" ]; then
-            echo "ERROR: Could not save project to GitHub."
-            exit 1
-          fi
+      - name: Build Release APKs (Split per ABI)
+        run: flutter build apk --release --split-per-abi
 
-          git fetch origin "$BRANCH"
-
-          echo "LOCAL COMMIT:"
-          git rev-parse HEAD
-
-          echo "REMOTE COMMIT:"
-          git rev-parse "origin/$BRANCH"
-
-          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/$BRANCH)" ]; then
-            echo "ERROR: Remote verification failed."
-            exit 1
-          fi
-
-          echo "GITHUB SAVE VERIFIED."
-
-      # 8 - VERIFY PROJECT
-      - name: 08 - Verify Flutter Project
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          test -f pubspec.yaml
-          test -d lib
-          test -d android
-
-          echo "Flutter project files verified."
-          flutter --version
-          java -version
-
-      # 9 - INSTALL ANDROID SDK
-      - name: 09 - Setup Android SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          yes | sdkmanager --licenses >/dev/null || true
-
-          sdkmanager \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
-
-      # 10 - INSTALL DEPENDENCIES
-      - name: 10 - Flutter Pub Get
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          flutter pub get
-
-      # 11 - ANALYZE PROJECT
-      - name: 11 - Flutter Analyze
-        shell: bash
-        continue-on-error: true
-        run: |
-          flutter analyze --no-pub \
-            2>&1 | tee build_logs/analyze.log || true
-
-      # 12 - BUILD ARM64 APK
-      - name: 12 - Build ARM64 Release APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          flutter build apk \
-            --release \
-            --target-platform android-arm64 \
-            2>&1 | tee build_logs/build.log
-
-          echo "APK BUILD SUCCESSFUL." | tee -a build_logs/status.txt
-
-      # 13 - VERIFY APK
-      - name: 13 - Verify APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          APK="build/app/outputs/flutter-apk/app-release.apk"
-
-          if [ ! -f "$APK" ]; then
-            echo "ERROR: APK file not found."
-            exit 1
-          fi
-
-          ls -lh "$APK"
-
-          echo "APK verified successfully."
-
-      # 14 - UPLOAD APK
-      - name: 14 - Upload ARM64 APK
-        if: success()
+      - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: AZHKARI-ARM64-APK
-          path: build/app/outputs/flutter-apk/app-release.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      # 15 - UPLOAD LOGS
-      - name: 15 - Upload Build Logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: AZHKARI-BUILD-LOGS
-          path: build_logs/
-          if-no-files-found: warn
-          retention-days: 30
+          name: muslim-adhkar-apks
+          path: build/app/outputs/flutter-apk/*-release.apk
