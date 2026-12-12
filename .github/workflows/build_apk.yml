@@ -15,18 +15,18 @@ jobs:
       - name: Unzip project archive if present
         shell: bash
         run: |
-          shopt -s nullglob
-          zips=( *.zip )
-          if [ ${#zips[@]} -gt 0 ]; then
-            echo "Extracting ${zips[0]}..."
-            unzip -q -o "${zips[0]}" -d extracted_proj
-            inner_count=$(find extracted_proj -mindepth 1 -maxdepth 1 -type d | wc -l)
-            if [ "$inner_count" -eq 1 ] && [ ! -f extracted_proj/pubspec.yaml ]; then
-              inner_dir=$(find extracted_proj -mindepth 1 -maxdepth 1 -type d | head -n 1)
-              cp -r "$inner_dir"/. ./
+          zip_file=$(find . -maxdepth 4 -name "*.zip" | head -n 1)
+          if [ -n "$zip_file" ]; then
+            echo "Extracting: $zip_file"
+            unzip -q -o "$zip_file" -d extracted_proj
+            pubspec_path=$(find extracted_proj -maxdepth 3 -name "pubspec.yaml" | head -n 1)
+            if [ -n "$pubspec_path" ]; then
+              proj_root=$(dirname "$pubspec_path")
             else
-              cp -r extracted_proj/. ./
+              proj_root="extracted_proj"
             fi
+            rm -rf "$proj_root/.github"
+            cp -r "$proj_root"/. ./
             rm -rf extracted_proj
           fi
 
