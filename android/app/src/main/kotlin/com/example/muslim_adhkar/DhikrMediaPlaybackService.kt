@@ -5,10 +5,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.AssetFileDescriptor
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Handler
@@ -44,9 +47,6 @@ class DhikrMediaPlaybackService : Service() {
         @Volatile
         private var lastPlaybackFailed = false
 
-        @Volatile
-        private var lastActiveGeneration = 0
-
         fun handleActionFromReceiver(action: String): Boolean {
             val svc = activeService ?: return false
             svc.handler.post {
@@ -68,6 +68,7 @@ class DhikrMediaPlaybackService : Service() {
     private var player: MediaPlayer? = null
     private var activeDescriptor: AssetFileDescriptor? = null
     private var mediaSession: MediaSessionCompat? = null
+    private var focusRequest: AudioFocusRequest? = null
     private var title = "مشغل الأذكار"
     private var assetPath = ""
 
@@ -83,11 +84,8 @@ class DhikrMediaPlaybackService : Service() {
     private val progressTask = object : Runnable {
         override fun run() {
             updateMediaSessionState()
-            if (!isNotificationHidden) {
-                updateNotification()
-            }
             if (player != null || isPreparing) {
-                handler.postDelayed(this, 900L)
+                handler.postDelayed(this, 1000L)
             }
         }
     }
@@ -108,6 +106,7 @@ class DhikrMediaPlaybackService : Service() {
                         val p = player ?: return
                         if (!isPreparing && !p.isPlaying) {
                             try {
+                                requestAudioFocus()
                                 p.start()
                                 updateMediaSessionState()
                                 if (!isNotificationHidden) updateNotification()
@@ -148,6 +147,39 @@ class DhikrMediaPlaybackService : Service() {
             )
             session.isActive = true
             mediaSession = session
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun requestAudioFocus() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .build()
+                focusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+                focusRequest = null
+            }
         } catch (_: Exception) {
         }
     }
@@ -215,7 +247,6 @@ class DhikrMediaPlaybackService : Service() {
 
     private fun startPlayback() {
         val gen = playbackGeneration.incrementAndGet()
-        lastActiveGeneration = gen
 
         if (assetPath.isBlank()) {
             stopPlayback()
@@ -224,6 +255,9 @@ class DhikrMediaPlaybackService : Service() {
 
         createChannel()
         releasePlayer()
+        if (mediaSession == null) initMediaSession()
+        mediaSession?.isActive = true
+
         isNotificationHidden = false
         isPreparing = true
         lastPlaybackFailed = false
@@ -260,7 +294,7 @@ class DhikrMediaPlaybackService : Service() {
                 if (playbackGeneration.get() != gen) return@Thread
                 handler.post {
                     if (playbackGeneration.get() != gen) return@post
-                    prepareMediaPlayerWithUrl(resolvedUrl ?: trimmed, gen)
+                    prepareMediaPlayerWithUrl(resolvedUrl, gen)
                 }
             }.start()
         } else {
@@ -268,16 +302,17 @@ class DhikrMediaPlaybackService : Service() {
         }
     }
 
-    private fun resolveFinalHttpUrl(initialUrl: String): String? {
+    private fun resolveFinalHttpUrl(initialUrl: String): String {
         var currentUrl = initialUrl
-        for (hop in 0 until 6) {
+        for (hop in 0 until 8) {
             var conn: HttpURLConnection? = null
             try {
                 conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
-                    requestMethod = "HEAD"
-                    connectTimeout = 9_000
-                    readTimeout = 9_000
+                    requestMethod = "GET"
+                    setRequestProperty("Range", "bytes=0-1")
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
                     setRequestProperty(
                         "User-Agent",
                         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Azkari/1.0"
@@ -379,6 +414,7 @@ class DhikrMediaPlaybackService : Service() {
         mp.setOnPreparedListener { prepared ->
             if (playbackGeneration.get() != gen || player !== prepared) {
                 try {
+                    prepared.reset()
                     prepared.release()
                 } catch (_: Exception) {
                 }
@@ -387,6 +423,7 @@ class DhikrMediaPlaybackService : Service() {
             isPreparing = false
             lastPlaybackFailed = false
             closeActiveDescriptor()
+            requestAudioFocus()
             prepared.start()
             updateMediaSessionState()
             if (!isNotificationHidden) updateNotification()
@@ -416,6 +453,7 @@ class DhikrMediaPlaybackService : Service() {
             if (current.isPlaying) {
                 current.pause()
             } else {
+                requestAudioFocus()
                 current.start()
             }
             updateMediaSessionState()
@@ -616,12 +654,15 @@ class DhikrMediaPlaybackService : Service() {
 
     private fun releasePlayer() {
         handler.removeCallbacks(progressTask)
+        val wasPreparing = isPreparing
         isPreparing = false
         try {
             player?.let { p ->
-                try {
-                    if (p.isPlaying) p.stop()
-                } catch (_: Exception) {
+                if (!wasPreparing) {
+                    try {
+                        if (p.isPlaying) p.stop()
+                    } catch (_: Exception) {
+                    }
                 }
                 try {
                     p.reset()
@@ -639,6 +680,7 @@ class DhikrMediaPlaybackService : Service() {
         playbackGeneration.incrementAndGet()
         isNotificationHidden = true
         releasePlayer()
+        abandonAudioFocus()
         isPreparing = false
         updateMediaSessionState()
         try {
@@ -656,6 +698,10 @@ class DhikrMediaPlaybackService : Service() {
         isNotificationHidden = true
         handler.removeCallbacks(progressTask)
         try {
+            mediaSession?.isActive = false
+        } catch (_: Exception) {
+        }
+        try {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
         } catch (_: Exception) {
         }
@@ -668,6 +714,7 @@ class DhikrMediaPlaybackService : Service() {
 
     override fun onDestroy() {
         releasePlayer()
+        abandonAudioFocus()
         try {
             mediaSession?.isActive = false
             mediaSession?.release()
