@@ -117,6 +117,20 @@ jobs:
               txt = re.sub(r"flutter\.targetSdkVersion", "34", txt)
               txt = re.sub(r"flutter\.minSdkVersion", "21", txt)
               gradle_file.write_text(txt)
+
+          pg = pathlib.Path("android/app/proguard-rules.pro")
+          pg_txt = pg.read_text() if pg.exists() else ""
+          for rule in [
+              "-dontwarn com.google.android.play.core.**",
+              "-dontwarn io.flutter.embedding.**",
+              "-dontwarn com.google.errorprone.annotations.**",
+              "-dontwarn javax.annotation.**",
+              "-dontwarn org.codehaus.mojo.animal_sniffer.**",
+          ]:
+              if rule not in pg_txt:
+                  pg_txt += ("\n" if pg_txt and not pg_txt.endswith("\n") else "") + rule + "\n"
+          pg.parent.mkdir(parents=True, exist_ok=True)
+          pg.write_text(pg_txt)
           '
 
       - name: Generate App Icons
