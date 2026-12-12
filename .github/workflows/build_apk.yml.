@@ -1,10 +1,14 @@
-name: AZHKARI - Extract and Build ARM64 APK
+name: AZHKARI - Auto Extract and Build APK
 
 on:
-  workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
-      - "*.zip"
+      - '.github/workflows/**'
+      - '*.zip'
+
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -15,143 +19,155 @@ concurrency:
 
 jobs:
   build:
-    name: Extract Project and Build
+    name: Extract, Save and Build ARM64 APK
     runs-on: ubuntu-latest
 
     steps:
-
-      - name: 01 - Checkout Main Repository
+      # 1 - DOWNLOAD REPOSITORY
+      - name: 01 - Checkout Repository
         uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
           persist-credentials: true
 
+      # 2 - INSTALL JAVA
       - name: 02 - Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
+      # 3 - INSTALL FLUTTER
       - name: 03 - Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: "3.24.0"
+          flutter-version: '3.24.0'
           channel: stable
+          cache: true
 
-      - name: 04 - Install Extraction Tools
+      # 4 - PREPARE LOGS
+      - name: 04 - Prepare Build Logs
+        run: |
+          mkdir -p build_logs
+          echo "AZHKARI BUILD STARTED" > build_logs/status.txt
+          date -u >> build_logs/status.txt
+
+      # 5 - FIND ZIP FILE
+      - name: 05 - Find Project ZIP
+        id: zip
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y unzip rsync
 
-      - name: 05 - Extract Flutter Project
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "Searching for project ZIP..."
-
-          ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
+          ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)"
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: ZIP file not found"
+            echo "ERROR: No ZIP file found in repository root."
             exit 1
           fi
 
-          echo "ZIP: $ZIP_FILE"
+          echo "ZIP_FILE=$ZIP_FILE" >> "$GITHUB_ENV"
+          echo "Found ZIP: $ZIP_FILE"
 
-          mkdir -p extracted_project
+      # 6 - EXTRACT FLUTTER PROJECT
+      - name: 06 - Extract Flutter Project
+        shell: bash
+        run: |
+          set -euo pipefail
 
-          unzip -o "$ZIP_FILE" -d extracted_project
+          TEMP_DIR="$RUNNER_TEMP/azhkari_project"
 
-          PUBSPEC=$(find extracted_project -type f -name pubspec.yaml | head -n 1)
+          mkdir -p "$TEMP_DIR"
 
-          if [ -z "$PUBSPEC" ]; then
-            echo "ERROR: pubspec.yaml not found"
+          unzip -q "$ZIP_FILE" -d "$TEMP_DIR"
+
+          PUBSPEC_FILE="$(find "$TEMP_DIR" -type f -name pubspec.yaml | head -n 1)"
+
+          if [ -z "$PUBSPEC_FILE" ]; then
+            echo "ERROR: pubspec.yaml not found in ZIP."
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PUBSPEC")
+          PROJECT_DIR="$(dirname "$PUBSPEC_FILE")"
 
           echo "Project directory: $PROJECT_DIR"
 
           rsync -a \
-            --exclude=".git" \
-            --exclude=".github" \
-            --exclude=".dart_tool" \
-            --exclude="build" \
-            "$PROJECT_DIR"/ ./
-
-          rm -rf extracted_project
+            --exclude='.git/' \
+            --exclude='.github/' \
+            "$PROJECT_DIR/" "$GITHUB_WORKSPACE/"
 
           if [ ! -f pubspec.yaml ]; then
-            echo "ERROR: Flutter project extraction failed"
+            echo "ERROR: Flutter project extraction failed."
             exit 1
           fi
 
-          echo "SUCCESS: Project extracted"
+          echo "Project extracted successfully."
 
-          echo "Project files:"
-          find lib android assets -maxdepth 3 -type f | sort || true
+          find . -maxdepth 2 -type f | head -n 100
 
-      - name: 06 - SAVE PROJECT PERMANENTLY TO GITHUB
+      # 7 - SAVE PROJECT PERMANENTLY
+      - name: 07 - Save Extracted Project to GitHub
         shell: bash
         run: |
           set -euo pipefail
-
-          BRANCH="main"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add -A
 
-          git reset -q HEAD -- .github/workflows/build_apk.yml || true
-
           if git diff --cached --quiet; then
-            echo "No changes to save"
+            echo "No new changes to save."
           else
-            git commit -m "Extract Flutter project files"
-
-            SAVED=false
-
-            for attempt in 1 2 3 4 5; do
-
-              echo "===================================="
-              echo "GITHUB SAVE ATTEMPT: $attempt"
-              echo "===================================="
-
-              git fetch origin "$BRANCH"
-
-              if ! git rebase origin/"$BRANCH"; then
-                echo "ERROR: Rebase conflict"
-                git rebase --abort || true
-                exit 1
-              fi
-
-              if git push origin HEAD:"$BRANCH"; then
-                echo "===================================="
-                echo "SUCCESS: PROJECT SAVED TO GITHUB"
-                echo "===================================="
-
-                SAVED=true
-                break
-              fi
-
-              echo "Push rejected. Synchronizing again..."
-              sleep 5
-
-            done
-
-            if [ "$SAVED" != "true" ]; then
-              echo "ERROR: Failed to save project"
-              exit 1
-            fi
+            git commit -m "Save extracted Flutter project"
           fi
 
-      - name: 07 - Verify Saved Flutter Project
+          BRANCH="main"
+          SAVED=false
+
+          for ATTEMPT in 1 2 3 4 5; do
+            echo "=================================="
+            echo "GITHUB SAVE ATTEMPT: $ATTEMPT"
+            echo "=================================="
+
+            git fetch origin "$BRANCH"
+
+            git rebase "origin/$BRANCH"
+
+            if git push origin HEAD:"$BRANCH"; then
+              SAVED=true
+              echo "PROJECT SAVED SUCCESSFULLY."
+              break
+            fi
+
+            echo "Push failed. Retrying..."
+            sleep 5
+          done
+
+          if [ "$SAVED" != "true" ]; then
+            echo "ERROR: Could not save project to GitHub."
+            exit 1
+          fi
+
+          git fetch origin "$BRANCH"
+
+          echo "LOCAL COMMIT:"
+          git rev-parse HEAD
+
+          echo "REMOTE COMMIT:"
+          git rev-parse "origin/$BRANCH"
+
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/$BRANCH)" ]; then
+            echo "ERROR: Remote verification failed."
+            exit 1
+          fi
+
+          echo "GITHUB SAVE VERIFIED."
+
+      # 8 - VERIFY PROJECT
+      - name: 08 - Verify Flutter Project
         shell: bash
         run: |
           set -euo pipefail
@@ -160,52 +176,85 @@ jobs:
           test -d lib
           test -d android
 
-          echo "Flutter project verification successful"
+          echo "Flutter project files verified."
+          flutter --version
+          java -version
 
-      - name: 08 - Install Android SDK 35
+      # 9 - INSTALL ANDROID SDK
+      - name: 09 - Setup Android SDK
         shell: bash
         run: |
           set -euo pipefail
 
-          yes | sdkmanager --licenses
+          yes | sdkmanager --licenses >/dev/null || true
 
           sdkmanager \
+            "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: 09 - Install Flutter Dependencies
-        run: flutter pub get
-
-      - name: 10 - Analyze Flutter Code
+      # 10 - INSTALL DEPENDENCIES
+      - name: 10 - Flutter Pub Get
         shell: bash
         run: |
-          flutter analyze --no-pub > analyze.log 2>&1 || true
-          cat analyze.log
+          set -euo pipefail
 
-      - name: 11 - Build ARM64 APK
+          flutter pub get
+
+      # 11 - ANALYZE PROJECT
+      - name: 11 - Flutter Analyze
+        shell: bash
+        continue-on-error: true
+        run: |
+          flutter analyze --no-pub \
+            2>&1 | tee build_logs/analyze.log || true
+
+      # 12 - BUILD ARM64 APK
+      - name: 12 - Build ARM64 Release APK
         shell: bash
         run: |
-          set -o pipefail
+          set -euo pipefail
 
           flutter build apk \
             --release \
             --target-platform android-arm64 \
-            2>&1 | tee build.log
+            2>&1 | tee build_logs/build.log
 
-      - name: 12 - Upload Build Logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: AZHKARI-BUILD-LOGS
-          path: |
-            analyze.log
-            build.log
-          if-no-files-found: ignore
+          echo "APK BUILD SUCCESSFUL." | tee -a build_logs/status.txt
 
-      - name: 13 - Upload ARM64 APK
+      # 13 - VERIFY APK
+      - name: 13 - Verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK file not found."
+            exit 1
+          fi
+
+          ls -lh "$APK"
+
+          echo "APK verified successfully."
+
+      # 14 - UPLOAD APK
+      - name: 14 - Upload ARM64 APK
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: AZHKARI-ARM64-APK
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+          retention-days: 30
+
+      # 15 - UPLOAD LOGS
+      - name: 15 - Upload Build Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AZHKARI-BUILD-LOGS
+          path: build_logs/
+          if-no-files-found: warn
+          retention-days: 30
