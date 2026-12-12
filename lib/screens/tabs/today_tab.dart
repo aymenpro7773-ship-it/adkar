@@ -573,7 +573,11 @@ class _TodayTabState extends State<TodayTab> {
         return;
       }
 
-      final lastKnown = await Geolocator.getLastKnownPosition();
+      Position? lastKnown;
+      try {
+        lastKnown = await Geolocator.getLastKnownPosition();
+      } catch (_) {}
+
       Position? pos = lastKnown;
       try {
         pos = await Geolocator.getCurrentPosition(
@@ -584,15 +588,16 @@ class _TodayTabState extends State<TodayTab> {
         pos = lastKnown;
       }
       if (pos == null) return;
+      final resolvedPos = pos;
 
       await AzkariHubService.setUserLocation(
-        latitude: pos.latitude,
-        longitude: pos.longitude,
+        latitude: resolvedPos.latitude,
+        longitude: resolvedPos.longitude,
       );
 
       final computed = _computePrayers(
-        pos.latitude,
-        pos.longitude,
+        resolvedPos.latitude,
+        resolvedPos.longitude,
       );
 
       await _setManualPrayerMode(false);
@@ -604,7 +609,7 @@ class _TodayTabState extends State<TodayTab> {
       if (!mounted) return;
       setState(() {
         _locationLabel =
-            '(${pos.latitude.toStringAsFixed(2)}°، ${pos.longitude.toStringAsFixed(2)}°)';
+            '(${resolvedPos.latitude.toStringAsFixed(2)}°، ${resolvedPos.longitude.toStringAsFixed(2)}°)';
         _prayerTimes = computed;
       });
     } catch (e) {
@@ -654,17 +659,14 @@ class _TodayTabState extends State<TodayTab> {
     return (lng / 15.0).roundToDouble();
   }
 
-  Map<String, TimeOfDay> _computePrayers(
-    double lat,
-    double lng, {
-    DateTime? date,
-  }) {
-    final targetDate = date ?? DateTime.now();
-    final doy =
-        targetDate.difference(DateTime(targetDate.year, 1, 1)).inDays + 1;
-
-    // معادلات فلكية ثلاثية التوافقيات بدقة عالية للميل الشمسي ومعادلة الزمن
-    final g = (2.0 * math.pi / 365.0) * (doy - 1);
+  (double eqTimeMinutes, double declRad) _solarCoordsForDayFraction(
+    int doy,
+    double approxLocalHour,
+    double tzHours,
+    double lng,
+  ) {
+    final utcHour = approxLocalHour - tzHours;
+    final g = (2.0 * math.pi / 365.0) * ((doy - 1) + ((utcHour - 12.0) / 24.0));
     final eqTimeMinutes = 229.18 *
         (0.000075 +
             0.001868 * math.cos(g) -
@@ -679,31 +681,58 @@ class _TodayTabState extends State<TodayTab> {
         0.000907 * math.sin(2.0 * g) -
         0.002697 * math.cos(3.0 * g) +
         0.00148 * math.sin(3.0 * g);
-    final latRad = _degToRad(lat);
+    return (eqTimeMinutes, declRad);
+  }
 
+  Map<String, TimeOfDay> _computePrayers(
+    double lat,
+    double lng, {
+    DateTime? date,
+  }) {
+    final targetDate = date ?? DateTime.now();
+    final doy = DateTime.utc(targetDate.year, targetDate.month, targetDate.day)
+            .difference(DateTime.utc(targetDate.year, 1, 1))
+            .inDays +
+        1;
+
+    final latRad = _degToRad(lat);
     final tzHours = _resolveTimezoneOffsetHours(targetDate, lng);
 
-    final dhuhr = 12.0 + tzHours - (lng / 15.0) - (eqTimeMinutes / 60.0);
+    final (eqDhuhr, declDhuhr) = _solarCoordsForDayFraction(doy, 12.0, tzHours, lng);
+    final dhuhr = 12.0 + tzHours - (lng / 15.0) - (eqDhuhr / 60.0);
 
-    final haSunrise = _hourAngleForAltitude(latRad, declRad, -0.833);
-    final sunrise = dhuhr - haSunrise;
-    final sunset = dhuhr + haSunrise;
+    final (eqSunrise, declSunrise) =
+        _solarCoordsForDayFraction(doy, 6.0, tzHours, lng);
+    final dhuhrSunrise = 12.0 + tzHours - (lng / 15.0) - (eqSunrise / 60.0);
+    final sunrise = dhuhrSunrise -
+        _hourAngleForAltitude(latRad, declSunrise, -0.833);
 
-    final haFajr = _hourAngleForAltitude(latRad, declRad, -18.0);
-    final fajr = dhuhr - haFajr;
+    final (eqFajr, declFajr) =
+        _solarCoordsForDayFraction(doy, 5.0, tzHours, lng);
+    final dhuhrFajr = 12.0 + tzHours - (lng / 15.0) - (eqFajr / 60.0);
+    final fajr =
+        dhuhrFajr - _hourAngleForAltitude(latRad, declFajr, -18.0);
 
-    final zenithDistRad = (latRad - declRad).abs();
+    final (eqAsr, declAsr) =
+        _solarCoordsForDayFraction(doy, 15.5, tzHours, lng);
+    final dhuhrAsr = 12.0 + tzHours - (lng / 15.0) - (eqAsr / 60.0);
+    final zenithDistRad = (latRad - declAsr).abs();
     final asrAltitudeRad = math.atan(1.0 / (1.0 + math.tan(zenithDistRad)));
-    final haAsr = _hourAngleForAltitude(
-      latRad,
-      declRad,
-      _radToDeg(asrAltitudeRad),
-    );
-    final asr = dhuhr + haAsr;
+    final asr = dhuhrAsr +
+        _hourAngleForAltitude(latRad, declAsr, _radToDeg(asrAltitudeRad));
 
+    final (eqSunset, declSunset) =
+        _solarCoordsForDayFraction(doy, 18.0, tzHours, lng);
+    final dhuhrSunset = 12.0 + tzHours - (lng / 15.0) - (eqSunset / 60.0);
+    final sunset =
+        dhuhrSunset + _hourAngleForAltitude(latRad, declSunset, -0.833);
     final maghrib = sunset + (2.0 / 60.0);
-    final haIsha = _hourAngleForAltitude(latRad, declRad, -17.0);
-    final isha = dhuhr + haIsha;
+
+    final (eqIsha, declIsha) =
+        _solarCoordsForDayFraction(doy, 19.5, tzHours, lng);
+    final dhuhrIsha = 12.0 + tzHours - (lng / 15.0) - (eqIsha / 60.0);
+    final isha =
+        dhuhrIsha + _hourAngleForAltitude(latRad, declIsha, -17.0);
 
     return {
       'الفجر': _hoursToTimeOfDay(fajr),
