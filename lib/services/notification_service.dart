@@ -158,7 +158,7 @@ class AzkariSettingsConfig {
     this.customAlignmentY = -0.75,
     this.useCustomAlignment = false,
     this.fontFamily = 'Amiri',
-    this.alertFontFamily = 'Amiri',
+    this.alertFontFamily = 'Cairo',
     this.appFontScale = 1.0,
     this.compassAutoCalibrate = true,
     this.prayerTimesReminderEnabled = true,
@@ -178,7 +178,7 @@ class AzkariSettingsConfig {
     this.wirdHour = 20,
     this.wirdMinute = 0,
     this.wirdTargetCount = 100,
-    this.wirdSnoozeMinutes = 30,
+    this.wirdSnoozeMinutes = 60,
     this.intervalMinutes = 15,
   });
 
@@ -263,7 +263,7 @@ class AzkariSettingsConfig {
     final safeAppFont =
         (rawAppFont.isEmpty || rawAppFont == 'Arial') ? 'Amiri' : rawAppFont;
     final safeAlertFont = (rawAlertFont.isEmpty || rawAlertFont == 'Arial')
-        ? 'Amiri'
+        ? 'Cairo'
         : rawAlertFont;
     return AzkariSettingsConfig(
       stylePreset: stylePreset ?? this.stylePreset,
@@ -329,7 +329,7 @@ class AzkariSettingsConfig {
       wirdTargetCount:
           _safeInt(wirdTargetCount ?? this.wirdTargetCount, 100, 1, 10000),
       wirdSnoozeMinutes:
-          _safeInt(wirdSnoozeMinutes ?? this.wirdSnoozeMinutes, 30, 15, 180),
+          _safeInt(wirdSnoozeMinutes ?? this.wirdSnoozeMinutes, 60, 15, 180),
       intervalMinutes:
           _safeInt(intervalMinutes ?? this.intervalMinutes, 15, 1, 240),
     );
@@ -607,7 +607,7 @@ class WirdAlertCardWidget extends StatefulWidget {
     required this.onDecrement,
     this.onClose,
     this.onLater,
-    this.snoozeMinutes = 30,
+    this.snoozeMinutes = 60,
     this.config,
   });
 
@@ -673,176 +673,175 @@ class _WirdAlertCardWidgetState extends State<WirdAlertCardWidget>
       appFontScale: widget.fontScale,
     );
 
-    return GestureDetector(
-      onTap: () async {
-        _shimmerCtrl.forward(from: 0.0).then((_) {
-          if (mounted) _shimmerCtrl.reverse();
-        });
-        await NotificationService.decrementWirdOnTap(
-          openAlertCard: false,
-          updateActiveAlert: true,
-        );
-        widget.onDecrement();
-      },
-      child: AnimatedBuilder(
-        animation: _shimmerOpacity,
-        builder: (context, child) {
-          return Container(
-            constraints: BoxConstraints(
-              minWidth: 180,
-              maxWidth: (350.0 * scale).clamp(240.0, 420.0),
-            ),
-            padding: EdgeInsets.symmetric(
-              horizontal: (14.0 * scale).clamp(10.0, 18.0),
-              vertical: (10.0 * scale).clamp(8.0, 14.0),
-            ),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topRight,
-                end: Alignment.bottomLeft,
-                colors: [cardSurf, cardSurfEnd],
-              ),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: borderCol,
-                width: 1.5,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: borderCol.withOpacity(0.18),
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
-                ),
-                BoxShadow(
-                  color: icCol.withOpacity(_shimmerOpacity.value),
-                  blurRadius: 16,
-                  spreadRadius: 1,
-                ),
-              ],
-            ),
-            child: child,
-          );
-        },
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Flexible(
+          child: GestureDetector(
+            onTap: () async {
+              _shimmerCtrl.forward(from: 0.0).then((_) {
+                if (mounted) _shimmerCtrl.reverse();
+              });
+              await NotificationService.decrementWirdOnTap(
+                openAlertCard: false,
+                updateActiveAlert: true,
+              );
+              widget.onDecrement();
+            },
+            child: AnimatedBuilder(
+              animation: _shimmerOpacity,
+              builder: (context, child) {
+                return Container(
+                  constraints: BoxConstraints(
+                    minWidth: 165,
+                    maxWidth: (295.0 * scale).clamp(210.0, 355.0),
+                  ),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: (12.0 * scale).clamp(10.0, 16.0),
+                    vertical: (8.0 * scale).clamp(7.0, 12.0),
+                  ),
                   decoration: BoxDecoration(
-                    color: borderCol.withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    'ورد اليوم',
-                    style: AppTheme.resolveFontStyle(
-                      widget.fontFamily,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
+                    gradient: LinearGradient(
+                      begin: Alignment.topRight,
+                      end: Alignment.bottomLeft,
+                      colors: [cardSurf, cardSurfEnd],
+                    ),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
                       color: borderCol,
+                      width: 1.5,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: borderCol.withOpacity(0.18),
+                        blurRadius: 10,
+                        offset: const Offset(0, 3),
+                      ),
+                      BoxShadow(
+                        color: icCol.withOpacity(_shimmerOpacity.value),
+                        blurRadius: 16,
+                        spreadRadius: 1,
+                      ),
+                    ],
+                  ),
+                  child: child,
+                );
+              },
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.wirdText.trim(),
+                      textAlign: TextAlign.right,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.resolveFontStyle(
+                        widget.fontFamily,
+                        fontSize: dhikrFontSize,
+                        fontWeight: FontWeight.w700,
+                        height: 1.35,
+                        color: inkCol,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    width: circleSize,
+                    height: circleSize,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: icCol.withOpacity(0.16),
+                      border: Border.all(
+                        color: icCol,
+                        width: 1.7,
+                      ),
+                    ),
+                    child: Text(
+                      '$safeRem',
+                      style: AppTheme.resolveFontStyle(
+                        widget.fontFamily,
+                        fontSize: numberFontSize,
+                        fontWeight: FontWeight.bold,
+                        color: icCol,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (widget.onLater != null || widget.onClose != null) ...[
+          const SizedBox(width: 6),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.onLater != null)
+                InkWell(
+                  onTap: widget.onLater,
+                  borderRadius: BorderRadius.circular(99),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: cardSurf,
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(
+                        color: borderCol,
+                        width: 1.4,
+                      ),
+                    ),
+                    child: Text(
+                      'لاحقاً',
+                      style: AppTheme.resolveFontStyle(
+                        widget.fontFamily,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: borderCol,
+                      ),
                     ),
                   ),
                 ),
-                const Spacer(),
-                if (widget.onLater != null) ...[
-                  InkWell(
-                    onTap: widget.onLater,
-                    borderRadius: BorderRadius.circular(12),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: borderCol.withOpacity(0.14),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: borderCol.withOpacity(0.45),
-                          width: 1,
-                        ),
-                      ),
-                      child: Text(
-                        'لاحقاً',
-                        style: AppTheme.resolveFontStyle(
-                          widget.fontFamily,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.bold,
-                          color: borderCol,
-                        ),
+              if (widget.onClose != null) ...[
+                const SizedBox(height: 5),
+                InkWell(
+                  onTap: () {
+                    NotificationService.dismissCurrentAlert();
+                    widget.onClose?.call();
+                  },
+                  borderRadius: BorderRadius.circular(99),
+                  child: Container(
+                    width: 26,
+                    height: 26,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: cardSurf,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: borderCol.withOpacity(0.45),
+                        width: 1.1,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                if (widget.onClose != null)
-                  InkWell(
-                    onTap: () {
-                      NotificationService.dismissCurrentAlert();
-                      widget.onClose?.call();
-                    },
                     child: Icon(
                       Icons.close_rounded,
-                      size: 16,
-                      color: inkCol.withOpacity(0.65),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    widget.wirdText.trim(),
-                    textAlign: TextAlign.right,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTheme.resolveFontStyle(
-                      widget.fontFamily,
-                      fontSize: dhikrFontSize,
-                      fontWeight: FontWeight.w700,
-                      height: 1.35,
-                      color: inkCol,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  width: circleSize,
-                  height: circleSize,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: icCol.withOpacity(0.16),
-                    border: Border.all(
-                      color: icCol,
-                      width: 1.7,
-                    ),
-                  ),
-                  child: Text(
-                    '$safeRem',
-                    style: AppTheme.resolveFontStyle(
-                      widget.fontFamily,
-                      fontSize: numberFontSize,
-                      fontWeight: FontWeight.bold,
-                      color: icCol,
+                      size: 14,
+                      color: inkCol.withOpacity(0.75),
                     ),
                   ),
                 ),
               ],
-            ),
-          ],
-        ),
-      ),
+            ],
+          ),
+        ],
+      ],
     );
   }
-}
-
-class ExternalAudioSession {
+}class ExternalAudioSession {
   final String id;
   final String title;
   final String assetOrUrl;
@@ -1297,13 +1296,13 @@ class NotificationService {
       }
 
       if (startedNative) {
-        // انتظر لحظة وجيزة للتحقق من نجاح تحضير الرابط أو ظهور فشل مباشر
-        for (int attempt = 0; attempt < 18; attempt++) {
+        final int maxAttempts = isRemote ? 55 : 22;
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
           if (reqSeq != _playRequestSeq) {
             await _stopUnderlyingPlayersOnly();
             return;
           }
-          await Future<void>.delayed(const Duration(milliseconds: 160));
+          await Future<void>.delayed(const Duration(milliseconds: 200));
           if (reqSeq != _playRequestSeq) {
             await _stopUnderlyingPlayersOnly();
             return;
@@ -1321,7 +1320,10 @@ class NotificationService {
             final snap = await _overlayChannel
                 .invokeMapMethod<String, dynamic>('getDhikrAudioProgress');
             if (snap == null) {
-              throw StateError('تعذر تشغيل الملف الصوتي');
+              if (attempt >= 8) {
+                throw StateError('تعذر تشغيل الملف الصوتي');
+              }
+              continue;
             }
             final int buffering = _safeInt(snap['isBuffering'], 0, 0, 1);
             if (buffering == 0) {
@@ -1881,7 +1883,7 @@ class NotificationService {
       remainingWird: state.remainingCount,
       targetWird: state.targetCount,
       isWirdReminder: true,
-      allowLater: false,
+      allowLater: true,
       dismissOnTap: false,
       isMorningEveningCircle: false,
       circleLabel: '',
@@ -1966,8 +1968,8 @@ class NotificationService {
         return (f.isEmpty || f == 'Arial') ? 'Amiri' : f;
       }(),
       alertFontFamily: () {
-        final f = (prefs.getString(_alertFontFamilyKey) ?? 'Amiri').trim();
-        return (f.isEmpty || f == 'Arial') ? 'Amiri' : f;
+        final f = (prefs.getString(_alertFontFamilyKey) ?? 'Cairo').trim();
+        return (f.isEmpty || f == 'Arial') ? 'Cairo' : f;
       }(),
       appFontScale: _safeDouble(prefs.get(_appFontScaleKey), 1.0, 0.85, 1.35),
       compassAutoCalibrate: prefs.getBool(_compassCalibrateKey) ?? true,
@@ -1990,7 +1992,7 @@ class NotificationService {
       wirdMinute: _safeInt(prefs.get(_wirdMinuteKey), 0, 0, 59),
       wirdTargetCount: _safeInt(prefs.get('wirdTargetCount'), 100, 1, 10000),
       wirdSnoozeMinutes:
-          _safeInt(prefs.get(_wirdSnoozeMinutesKey), 30, 15, 180),
+          _safeInt(prefs.get(_wirdSnoozeMinutesKey), 60, 15, 180),
       intervalMinutes: _safeInt(prefs.get('intervalMinutes'), 15, 1, 240),
     );
   }
@@ -2101,7 +2103,8 @@ class NotificationService {
       try {
         final decodedOrder = json.decode(orderRaw);
         if (decodedOrder is List && decodedOrder.isNotEmpty) {
-          final orderTexts = decodedOrder.map((e) => e.toString().trim()).toList();
+          final orderTexts =
+              decodedOrder.map((e) => e.toString().trim()).toList();
           list.sort((a, b) {
             final idxA = orderTexts.indexOf(a.text.trim());
             final idxB = orderTexts.indexOf(b.text.trim());
@@ -2241,7 +2244,7 @@ class NotificationService {
         remainingWird: updated.remainingCount,
         targetWird: updated.targetCount,
         isWirdReminder: true,
-        allowLater: false,
+        allowLater: true,
         dismissOnTap: false,
       );
       _currentAlert = refreshed;
@@ -2282,46 +2285,54 @@ class NotificationService {
     if (!_initialized) await init();
     dismissCurrentAlert();
     await _plugin.cancel(_wirdCountdownNotifId);
+    await _plugin.cancel(_wirdScheduledId);
 
+    final int safeMinutes = minutes.clamp(15, 180);
     final WirdCountdownState state = await ensureWirdCountdownInitialized();
-    final tz.TZDateTime snoozeTime =
-        tz.TZDateTime.now(tz.local).add(Duration(minutes: minutes));
 
-    const AndroidNotificationDetails details = AndroidNotificationDetails(
-      _wirdChannelId,
-      'الورد اليومي',
-      channelDescription: 'اشعارات الورد اليومي',
-      importance: Importance.high,
-      priority: Priority.high,
-    );
-
+    bool nativeSnoozed = false;
     try {
-      await _plugin.zonedSchedule(
-        _wirdScheduledId,
-        'ورد اليوم • ${state.text}',
-        'المتبقي: ${state.remainingCount}',
-        snoozeTime,
-        const NotificationDetails(android: details),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-        payload: 'route:/wird',
+      nativeSnoozed = await _overlayChannel.invokeMethod<bool>(
+            'scheduleWirdSnooze',
+            {'minutes': safeMinutes},
+          ) ==
+          true;
+    } catch (_) {}
+
+    if (!nativeSnoozed) {
+      final tz.TZDateTime snoozeTime =
+          tz.TZDateTime.now(tz.local).add(Duration(minutes: safeMinutes));
+
+      const AndroidNotificationDetails details = AndroidNotificationDetails(
+        _wirdChannelId,
+        'الورد اليومي',
+        channelDescription: 'اشعارات الورد اليومي',
+        importance: Importance.high,
+        priority: Priority.high,
       );
-    } catch (_) {}
 
-    try {
-      await _overlayChannel.invokeMethod<void>('scheduleWirdSnooze', {
-        'minutes': minutes,
-      });
-    } catch (_) {}
+      try {
+        await _plugin.zonedSchedule(
+          _wirdScheduledId,
+          'ورد اليوم • ${state.text}',
+          'المتبقي: ${state.remainingCount}',
+          snoozeTime,
+          const NotificationDetails(android: details),
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          payload: 'route:/wird',
+        );
+      } catch (_) {}
+    }
 
     _reappearTimer?.cancel();
-    _reappearTimer = Timer(Duration(minutes: minutes), () {
+    _reappearTimer = Timer(Duration(minutes: safeMinutes), () {
       unawaited(triggerWirdReminderAlert());
     });
   }
 
-  static Future<void> laterWirdReminder({int minutes = 15}) async {
+  static Future<void> laterWirdReminder({int minutes = 60}) async {
     await snoozeWirdReminder(minutes: minutes);
   }
 
@@ -2655,9 +2666,6 @@ class NotificationService {
           'hour': tod.hour,
           'minute': tod.minute,
         });
-
-        // لا ننشئ إشعار Flutter فارغًا مكررًا؛ AdhanAlarmReceiver وخدمة
-        // التشغيل يقدمان إشعار الصلاة مع زر إيقاف حقيقي.
       }
 
       if (nativePrayers.isNotEmpty) {
@@ -2783,6 +2791,22 @@ class NotificationService {
       final bool progressiveHighlight =
           (tabOptions['progressiveHighlightEnabled'] as bool?) ??
               cfg.progressiveHighlightEnabled;
+      final int highlightColorInt =
+          (tabOptions['highlightColorValue'] as int?) ??
+              (sharedPrefs.getInt('highlightColorValue') ?? 0);
+      final int highlightSpeedMs = _safeInt(
+        tabOptions['highlightSpeedMs'] ??
+            sharedPrefs.getInt('highlightSpeedMs'),
+        220,
+        100,
+        450,
+      );
+      final int borderLineStyle = _safeInt(
+        tabOptions['borderLineStyle'] ?? sharedPrefs.getInt('borderLineStyle'),
+        1,
+        0,
+        2,
+      );
       final double balancedScale = computeBalancedAlertScale(
         _safeDouble(tabOptions['notifSizeScale'], 0.72, 0.1, 1.0),
       );
@@ -2836,7 +2860,10 @@ class NotificationService {
               'textColor': textColorInt,
               'iconColor': iconColorInt,
               'decoration': decoration,
+              'borderLineStyle': borderLineStyle,
               'progressiveHighlight': progressiveHighlight,
+              'highlightColor': highlightColorInt,
+              'highlightSpeedMs': highlightSpeedMs,
               'scale': balancedScale,
               'durationSeconds': durationSecs,
             },
@@ -2889,7 +2916,7 @@ class NotificationService {
           autoCancel: true,
         );
         try {
-          if (!circleScheduled)
+          if (!circleScheduled) {
             await _plugin.zonedSchedule(
               _morningId,
               morningText,
@@ -2902,6 +2929,7 @@ class NotificationService {
               matchDateTimeComponents: DateTimeComponents.time,
               payload: 'dismiss_route:/morning',
             );
+          }
         } catch (_) {}
       }
 
@@ -2950,7 +2978,7 @@ class NotificationService {
           autoCancel: true,
         );
         try {
-          if (!circleScheduled)
+          if (!circleScheduled) {
             await _plugin.zonedSchedule(
               _eveningId,
               eveningText,
@@ -2963,6 +2991,7 @@ class NotificationService {
               matchDateTimeComponents: DateTimeComponents.time,
               payload: 'dismiss_route:/evening',
             );
+          }
         } catch (_) {}
       }
 
@@ -3091,7 +3120,10 @@ class NotificationService {
                   'textColor': textColorInt,
                   'iconColor': iconColorInt,
                   'decoration': decoration,
+                  'borderLineStyle': borderLineStyle,
                   'progressiveHighlight': progressiveHighlight,
+                  'highlightColor': highlightColorInt,
+                  'highlightSpeedMs': highlightSpeedMs,
                   'scale': balancedScale,
                   'durationSeconds': durationSecs,
                   'snoozeMinutes': snoozeMins,
