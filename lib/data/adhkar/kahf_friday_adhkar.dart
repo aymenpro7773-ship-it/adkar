@@ -218,7 +218,7 @@ const List<AdhkarEntry> kahfFridayAdhkarList = [
 فَارْتَقِبْ إِنَّهُمْ مُرْتَقِبُونَ (59)﴾''',
     count: 1,
     reward: 'تلاوة سورة الدخان كاملة (59 آية) — استماع وتحديث من الإنترنت',
-    audioUrl: 'https://cdn.mp3quran.net/audio/mishary-alafasy/r1/044.mp3',
+    audioUrl: 'https://server8.mp3quran.net/afs/044.mp3',
   ),
   AdhkarEntry(
     id: 'jf_mulk',
@@ -258,6 +258,6 @@ const List<AdhkarEntry> kahfFridayAdhkarList = [
 قُلْ أَرَأَيْتُمْ إِنْ أَصْبَحَ مَاؤُكُمْ غَوْرًا فَمَنْ يَأْتِيكُمْ بِمَاءٍ مَعِينٍ (30)﴾''',
     count: 1,
     reward: 'سورة تبارك (الملك) كاملة (30 آية) — المنجية من عذاب القبر',
-    audioUrl: 'https://cdn.mp3quran.net/audio/mishary-alafasy/r1/067.mp3',
+    audioUrl: 'https://server8.mp3quran.net/afs/067.mp3',
   ),
 ];
