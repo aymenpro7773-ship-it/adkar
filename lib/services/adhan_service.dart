@@ -63,7 +63,7 @@ class AdhanAudioRegistry {
     'الفجر':
         'مَنْ صَلَّى الْفَجْرَ فِي جَمَاعَةٍ فَهُوَ فِي ذِمَّةِ اللَّهِ، وَمَنْ صَلَّى الْبَرْدَيْنِ دَخَلَ الْجَنَّةَ.',
     'الظهر':
-        'حَافِظُوا عَلَى الصَّلَوَاتِ وَالصَّلَاةِ الْوُسْطَى، وَالْقَامُ لِلَّهِ قَانِتِينَ • أَذْكَارُ مَا بَعْدَ الصَّلَاةِ تَسْبِيحُ اللَّهِ وَتَحْمِيدُهُ وَتَكْبِيرُهُ.',
+        'حَافِظُوا عَلَى الصَّلَوَاتِ وَالصَّلَاةِ الْوُسْطَى، وَقُومُوا لِلَّهِ قَانِتِينَ • أَذْكَارُ مَا بَعْدَ الصَّلَاةِ تَسْبِيحُ اللَّهِ وَتَحْمِيدُهُ وَتَكْبِيرُهُ.',
     'العصر':
         'مَنْ صَلَّى الْبَرْدَيْنِ (الْفَجْرَ وَالْعَصْرَ) دَخَلَ الْجَنَّةَ، وَاسْتَغْفِرْ وَسَبِّحْ قَبْلَ غُرُوبِ الشَّمْسِ.',
     'المغرب':
@@ -130,6 +130,7 @@ class AdhanNotificationController with WidgetsBindingObserver {
   static PrayerTimesLoader? _loadPrayerTimesProvider;
   static List<PrayerSlot> _liveSlots = const [];
   static bool _observerRegistered = false;
+  static bool _isChecking = false;
 
   static Stream<AdhanAlertPayload?> get activeAlertStream =>
       _activeAlertController.stream;
@@ -221,8 +222,16 @@ class AdhanNotificationController with WidgetsBindingObserver {
   }
 
   static Future<void> _syncNativePrayerAlarms(List<PrayerSlot> slots) async {
-    if (slots.length != AdhanAudioRegistry.fivePrayers.length) return;
-    final prayers = slots
+    final fiveOnly = <PrayerSlot>[];
+    for (final name in AdhanAudioRegistry.fivePrayers) {
+      final match = slots.where((s) => s.prayerName == name);
+      if (match.isNotEmpty) {
+        fiveOnly.add(match.first);
+      }
+    }
+    if (fiveOnly.length != AdhanAudioRegistry.fivePrayers.length) return;
+
+    final prayers = fiveOnly
         .map((slot) => {
               'name': slot.prayerName,
               'hour': slot.time.hour,
@@ -237,9 +246,7 @@ class AdhanNotificationController with WidgetsBindingObserver {
           {'prayers': prayers},
         );
       }
-    } catch (_) {
-      // جدولة Flutter الاحتياطية تبقى فعالة إذا تعذر إنشاء منبه Android.
-    }
+    } catch (_) {}
   }
 
   static Future<bool> isPrayerEnabled(String prayerName) async {
@@ -308,64 +315,76 @@ class AdhanNotificationController with WidgetsBindingObserver {
   static Future<void> _checkAndTriggerDueAdhan(
     List<PrayerSlot> prayerSlots,
   ) async {
-    final masterEnabled = await isMasterEnabled();
-    if (!masterEnabled) return;
+    if (_isChecking) return;
+    _isChecking = true;
+    try {
+      final masterEnabled = await isMasterEnabled();
+      if (!masterEnabled) return;
 
-    final now = DateTime.now();
-    final prefs = await SharedPreferences.getInstance();
+      final now = DateTime.now();
+      if (now.second < 4) return;
 
-    for (final slot in prayerSlots) {
-      final prayerName = slot.prayerName;
-      final tod = slot.time;
-      if (tod.hour == now.hour && tod.minute == now.minute) {
-        final timeLabel = _format24(tod);
-        final slotKey =
-            '${now.year}-${now.month}-${now.day}_${prayerName}_$timeLabel';
-        if (_lastTriggeredSlotKey == slotKey) continue;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
 
-        final enabledForPrayer = await isPrayerEnabled(prayerName);
-        if (!enabledForPrayer) continue;
+      for (final slot in prayerSlots) {
+        final prayerName = slot.prayerName;
+        if (!AdhanAudioRegistry.fivePrayers.contains(prayerName)) continue;
 
-        _lastTriggeredSlotKey = slotKey;
+        final tod = slot.time;
+        if (tod.hour == now.hour && tod.minute == now.minute) {
+          final timeLabel = _format24(tod);
+          final slotKey =
+              '${now.year}-${now.month}-${now.day}_${prayerName}_$timeLabel';
+          if (_lastTriggeredSlotKey == slotKey) continue;
 
-        // التحقق المشترك مع AlarmManager الأصلي لمنع تكرار الأذان صوتاً وإشعاراً مرتين
-        final nativeSlotKey = '$prayerName|$timeLabel';
-        final lastNativeSlot = prefs.getString('azkari_last_adhan_slot_v1');
-        final lastNativeMs = prefs.getInt('azkari_last_adhan_time_ms_v1') ?? 0;
-        final nowMs = DateTime.now().millisecondsSinceEpoch;
-        final alreadyFiredNatively = lastNativeSlot == nativeSlotKey &&
-            (nowMs - lastNativeMs) >= 0 &&
-            (nowMs - lastNativeMs) < 120000;
+          final enabledForPrayer = await isPrayerEnabled(prayerName);
+          if (!enabledForPrayer) continue;
 
-        if (alreadyFiredNatively) {
-          final audioAllowed = await isAdhanAudioEnabled();
-          final payload = AdhanAlertPayload(
-            id: 'adhan_${prayerName}_$nowMs',
+          _lastTriggeredSlotKey = slotKey;
+
+          final nativeSlotKey = '$prayerName|$timeLabel';
+          final lastNativeSlot = prefs.getString('azkari_last_adhan_slot_v1');
+          final lastNativeMs = prefs.getInt('azkari_last_adhan_time_ms_v1') ?? 0;
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          final alreadyFiredNatively = lastNativeSlot != null &&
+              (lastNativeSlot == nativeSlotKey ||
+                  lastNativeSlot.startsWith('$prayerName|')) &&
+              (nowMs - lastNativeMs) >= 0 &&
+              (nowMs - lastNativeMs) < 120000;
+
+          if (alreadyFiredNatively) {
+            final audioAllowed = await isAdhanAudioEnabled();
+            final payload = AdhanAlertPayload(
+              id: 'adhan_${prayerName}_$nowMs',
+              prayerName: prayerName,
+              scheduledTimeLabel: timeLabel,
+              rewardText: AdhanAudioRegistry.prayerVirtueAndReward[prayerName] ??
+                  'حَيَّ عَلَى الصَّلَاةِ • حَيَّ عَلَى الْفَلَاحِ • أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ.',
+              sunnahDhikrText:
+                  AdhanAudioRegistry.postPrayerSunnahDhikr[prayerName] ??
+                      'أَسْتَغْفِرُ اللَّهَ • سُبْحَانَ اللَّهِ • الْحَمْدُ لِلَّهِ • اللَّهُ أَكْبَرُ.',
+              playAudio: audioAllowed,
+            );
+            _currentAlert = payload;
+            if (!_activeAlertController.isClosed) {
+              _activeAlertController.add(payload);
+            }
+            break;
+          }
+
+          await prefs.setString('azkari_last_adhan_slot_v1', nativeSlotKey);
+          await prefs.setInt('azkari_last_adhan_time_ms_v1', nowMs);
+
+          await triggerAdhanAlert(
             prayerName: prayerName,
             scheduledTimeLabel: timeLabel,
-            rewardText: AdhanAudioRegistry.prayerVirtueAndReward[prayerName] ??
-                'حَيَّ عَلَى الصَّلَاةِ • حَيَّ عَلَى الْفَلَاحِ • أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ.',
-            sunnahDhikrText:
-                AdhanAudioRegistry.postPrayerSunnahDhikr[prayerName] ??
-                    'أَسْتَغْفِرُ اللَّهَ • سُبْحَانَ اللَّهِ • الْحَمْدُ لِلَّهِ • اللَّهُ أَكْبَرُ.',
-            playAudio: audioAllowed,
           );
-          _currentAlert = payload;
-          if (!_activeAlertController.isClosed) {
-            _activeAlertController.add(payload);
-          }
           break;
         }
-
-        await prefs.setString('azkari_last_adhan_slot_v1', nativeSlotKey);
-        await prefs.setInt('azkari_last_adhan_time_ms_v1', nowMs);
-
-        await triggerAdhanAlert(
-          prayerName: prayerName,
-          scheduledTimeLabel: timeLabel,
-        );
-        break;
       }
+    } finally {
+      _isChecking = false;
     }
   }
 
@@ -424,7 +443,6 @@ class AdhanNotificationController with WidgetsBindingObserver {
     final enabled = await isPrayerEnabled(prayerName);
     if (!enabled) return;
 
-    // لا يسمح لطلب العرض التجريبي بتجاوز اختيار المستخدم لتعطيل الصوت.
     final audioAllowed = await isAdhanAudioEnabled();
     final reward = AdhanAudioRegistry.prayerVirtueAndReward[prayerName] ??
         'حَيَّ عَلَى الصَّلَاةِ • حَيَّ عَلَى الْفَلَاحِ • أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ.';
@@ -452,9 +470,7 @@ class AdhanNotificationController with WidgetsBindingObserver {
           'prayerName': prayerName,
           'prayerTime': scheduledTimeLabel,
         });
-      } catch (_) {
-        // مستقبل AlarmManager الأصلي يحاول تشغيله أيضًا عند توفره.
-      }
+      } catch (_) {}
     }
   }
 
