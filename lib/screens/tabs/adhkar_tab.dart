@@ -116,6 +116,7 @@ class _AdhkarTabState extends State<AdhkarTab> {
   static const String _customAudiosKey = 'azkari_custom_adhkar_audios_v1';
   static const String _replacedEntriesKey = 'azkari_replaced_adhkar_entries_v1';
   static const String _selectedRecitersKey = 'azkari_selected_reciters_v1';
+  static const String _cachedSurahPrefix = 'azkari_cached_surah_v1_';
 
   static const List<AdhkarTextFileSpec> _defaultAdhkarFiles = [
     AdhkarTextFileSpec(
@@ -127,17 +128,27 @@ class _AdhkarTabState extends State<AdhkarTab> {
       audioOptions: [
         AudioReciterOption(
           id: 'my_notif_istighfar',
-          reciterName: 'الاستغفار والتوبة',
-          title: 'الاستغفار والتوبة',
-          source:
-              'https://www.hisnmuslim.com/audio/ar/ar_7esn_AlMoslem_by_Doors_130.mp3',
+          reciterName: 'سيد الاستغفار — حصن المسلم',
+          title: 'سيد الاستغفار',
+          source: 'https://www.hisnmuslim.com/audio/ar/79.mp3',
         ),
         AudioReciterOption(
-          id: 'my_notif_tasbih',
-          reciterName: 'التسبيح والتهليل',
-          title: 'التسبيح والتحميد والتهليل',
-          source:
-              'https://www.hisnmuslim.com/audio/ar/ar_7esn_AlMoslem_by_Doors_131.mp3',
+          id: 'my_notif_kursi',
+          reciterName: 'آية الكرسي — حصن المسلم',
+          title: 'آية الكرسي',
+          source: 'https://www.hisnmuslim.com/audio/ar/75.mp3',
+        ),
+        AudioReciterOption(
+          id: 'my_notif_sakeenah',
+          reciterName: 'إذاعة آيات السكينة',
+          title: 'تلاوات السكينة والذكر',
+          source: 'https://qurango.net/radio/sakeenah',
+        ),
+        AudioReciterOption(
+          id: 'my_notif_tarateel',
+          reciterName: 'تراتيل قصيرة',
+          title: 'تراتيل قصيرة متميزة',
+          source: 'https://qurango.net/radio/tarateel',
         ),
       ],
     ),
@@ -155,18 +166,28 @@ class _AdhkarTabState extends State<AdhkarTab> {
           source: 'audio/morning_adhkar.mp3',
         ),
         AudioReciterOption(
-          id: 'morning_ghamdi_online',
-          reciterName: 'تلاوة أذكار الصباح',
-          title: 'أذكار الصباح - استماع بالنت',
-          source:
-              'https://archive.org/download/way2sona_20160320_2316/athkar_11.mp3',
+          id: 'morning_radio_online',
+          reciterName: 'إذاعة أذكار الصباح',
+          title: 'بث أذكار الصباح',
+          source: 'https://qurango.net/radio/athkar_sabah',
         ),
         AudioReciterOption(
-          id: 'morning_fares_online',
-          reciterName: 'فارس عباد',
-          title: 'أذكار الصباح - فارس عباد',
-          source:
-              'https://archive.org/download/20240229_20240229_0237/001%20%201%20%20%D8%A3%D8%B0%D9%83%D8%A7%D8%B1%20%D8%A7%D9%84%D8%B5%D8%A8%D8%A7%D8%AD%20%D9%88%D8%A7%D9%84%D9%85%D8%B3%D8%A7%D8%A1%20%D8%A8%D8%B5%D9%88%D8%AA%20%D8%A7%D9%84%D8%B4%D9%8A%D8%AE%20%D9%81%D8%A7%D8%B1%D8%B3%20%D8%B9%D8%A8%D8%A7%D8%AF.mp3',
+          id: 'morning_istighfar_online',
+          reciterName: 'سيد الاستغفار — حصن المسلم',
+          title: 'سيد الاستغفار',
+          source: 'https://www.hisnmuslim.com/audio/ar/79.mp3',
+        ),
+        AudioReciterOption(
+          id: 'morning_kursi_online',
+          reciterName: 'آية الكرسي — حصن المسلم',
+          title: 'آية الكرسي',
+          source: 'https://www.hisnmuslim.com/audio/ar/75.mp3',
+        ),
+        AudioReciterOption(
+          id: 'morning_ikhlas_online',
+          reciterName: 'سورة الإخلاص — العفاسي',
+          title: 'سورة الإخلاص',
+          source: 'https://server8.mp3quran.net/afs/112.mp3',
         ),
       ],
     ),
@@ -184,18 +205,28 @@ class _AdhkarTabState extends State<AdhkarTab> {
           source: 'audio/evening_adhkar.mp3',
         ),
         AudioReciterOption(
-          id: 'evening_tilawa_online',
-          reciterName: 'تلاوة أذكار المساء',
-          title: 'أذكار المساء - استماع',
-          source:
-              'https://archive.org/download/way2sona_20160320_2316/athkar_12_Evening.mp3',
+          id: 'evening_radio_online',
+          reciterName: 'إذاعة أذكار المساء',
+          title: 'بث أذكار المساء',
+          source: 'https://qurango.net/radio/athkar_masa',
         ),
         AudioReciterOption(
-          id: 'evening_fares_online',
-          reciterName: 'فارس عباد',
-          title: 'أذكار المساء - فارس عباد',
-          source:
-              'https://archive.org/download/20240229_20240229_0237/001%20%201%20%20%D8%A3%D8%B0%D9%83%D8%A7%D8%B1%20%D8%A7%D9%84%D8%B5%D8%A8%D8%A7%D8%AD%20%D9%88%D8%A7%D9%84%D9%85%D8%B3%D8%A7%D8%A1%20%D8%A8%D8%B5%D9%88%D8%AA%20%D8%A7%D9%84%D8%B4%D9%8A%D8%AE%20%D9%81%D8%A7%D8%B1%D8%B3%20%D8%B9%D8%A8%D8%A7%D8%AF.mp3',
+          id: 'evening_kursi_online',
+          reciterName: 'آية الكرسي — حصن المسلم',
+          title: 'آية الكرسي',
+          source: 'https://www.hisnmuslim.com/audio/ar/75.mp3',
+        ),
+        AudioReciterOption(
+          id: 'evening_falaq_online',
+          reciterName: 'سورة الفلق — العفاسي',
+          title: 'سورة الفلق',
+          source: 'https://server8.mp3quran.net/afs/113.mp3',
+        ),
+        AudioReciterOption(
+          id: 'evening_nas_online',
+          reciterName: 'سورة الناس — العفاسي',
+          title: 'سورة الناس',
+          source: 'https://server8.mp3quran.net/afs/114.mp3',
         ),
       ],
     ),
@@ -213,11 +244,28 @@ class _AdhkarTabState extends State<AdhkarTab> {
           source: 'audio/ruqyah.mp3',
         ),
         AudioReciterOption(
-          id: 'ruqyah_fares_online',
-          reciterName: 'فارس عباد',
-          title: 'الرقية الشرعية - فارس عباد',
-          source:
-              'https://archive.org/download/20240229_20240229_0237/001%20%201%20%20%20%D8%A7%D9%84%D8%B1%D9%82%D9%8A%D8%A9%20%D8%A7%D9%84%D8%B4%D8%B1%D8%B9%D9%8A%D8%A9%20%D9%83%D8%A7%D9%85%D9%84%D8%A9%20%D8%A8%D8%B5%D9%88%D8%AA%20%D8%A7%D9%84%D8%B4%D9%8A%D8%AE%20%D9%81%D8%A7%D8%B1%D8%B3%20%D8%B9%D8%A8%D8%A7%D8%AF%20%D8%AD%D8%B5%D9%86%20%D9%86%D9%81%D8%B3%D9%83%20%D9%85%D9%86%20%D8%A7%D9%84%D8%B3%D8%AD%D8%B1%20%D9%88%D8%A7%D9%84%D8%AC%D9%86%20%D9%88%D8%A7%D9%84%D9%85%D8%B3%20%D9%88%D8%A7%D9%84%D8%B9%D9%8A%D9%86%20%D9%88%D8%A7%D9%84%D8%AD%D8%B3%D8%AF.mp3',
+          id: 'ruqyah_baqarah_afasy',
+          reciterName: 'سورة البقرة — العفاسي',
+          title: 'سورة البقرة كاملة',
+          source: 'https://server8.mp3quran.net/afs/002.mp3',
+        ),
+        AudioReciterOption(
+          id: 'ruqyah_baqarah_maher',
+          reciterName: 'سورة البقرة — المعيقلي',
+          title: 'سورة البقرة - ماهر المعيقلي',
+          source: 'https://server12.mp3quran.net/maher/002.mp3',
+        ),
+        AudioReciterOption(
+          id: 'ruqyah_baqarah_dosari',
+          reciterName: 'سورة البقرة — الدوسري',
+          title: 'سورة البقرة - ياسر الدوسري',
+          source: 'https://server11.mp3quran.net/yasser/002.mp3',
+        ),
+        AudioReciterOption(
+          id: 'ruqyah_sakeenah',
+          reciterName: 'آيات السكينة',
+          title: 'إذاعة آيات السكينة',
+          source: 'https://qurango.net/radio/sakeenah',
         ),
       ],
     ),
@@ -229,18 +277,28 @@ class _AdhkarTabState extends State<AdhkarTab> {
       audioTitle: 'أدعية مأثورة مختارة',
       audioOptions: [
         AudioReciterOption(
-          id: 'maathura_fares_online',
-          reciterName: 'فارس عباد',
-          title: 'أدعية مختارة - فارس عباد',
-          source:
-              'https://archive.org/download/20240229_20240229_0237/005%20%201%20%20%D8%A7%D8%AC%D9%85%D9%84%20%D8%A7%D9%84%D8%A7%D8%AF%D8%B9%D9%8A%D9%87%20%D8%A7%D9%84%D9%85%D8%AE%D8%AA%D8%A7%D8%B1%D9%87%20%D8%A8%D8%B5%D9%88%D8%AA%20%20-%20%D8%A7%D9%84%D9%82%D8%A7%D8%B1%D8%A6%20%D9%81%D8%A7%D8%B1%D8%B3%20%D8%B9%D8%A8%D8%A7%D8%AF.mp3',
+          id: 'maathura_hamm_online',
+          reciterName: 'دعاء الهم والحزن — حصن المسلم',
+          title: 'دعاء الهم والحزن',
+          source: 'https://www.hisnmuslim.com/audio/ar/121.mp3',
         ),
         AudioReciterOption(
-          id: 'maathura_karb_online',
-          reciterName: 'حصن المسلم — دعاء الكرب',
-          title: 'دعاء الكرب من حصن المسلم',
-          source:
-              'https://www.hisnmuslim.com/audio/ar/ar_7esn_AlMoslem_by_Doors_036.mp3',
+          id: 'maathura_istighfar_online',
+          reciterName: 'سيد الاستغفار — حصن المسلم',
+          title: 'سيد الاستغفار',
+          source: 'https://www.hisnmuslim.com/audio/ar/79.mp3',
+        ),
+        AudioReciterOption(
+          id: 'maathura_fatiha_afasy',
+          reciterName: 'الفاتحة — مشاري العفاسي',
+          title: 'سورة الفاتحة',
+          source: 'https://server8.mp3quran.net/afs/001.mp3',
+        ),
+        AudioReciterOption(
+          id: 'maathura_sakeenah',
+          reciterName: 'إذاعة آيات السكينة',
+          title: 'آيات السكينة والدعاء',
+          source: 'https://qurango.net/radio/sakeenah',
         ),
       ],
     ),
@@ -261,55 +319,109 @@ class _AdhkarTabState extends State<AdhkarTab> {
           id: 'kahf_afasy_online',
           reciterName: 'الكهف — مشاري العفاسي',
           title: 'سورة الكهف - مشاري العفاسي',
-          source: 'https://cdn.mp3quran.net/audio/mishary-alafasy/r1/018.mp3',
-        ),
-        AudioReciterOption(
-          id: 'kahf_dosari_online',
-          reciterName: 'الكهف — ياسر الدوسري',
-          title: 'سورة الكهف - ياسر الدوسري',
-          source: 'https://cdn.mp3quran.net/audio/yasser-dosari/r1/018.mp3',
+          source: 'https://server8.mp3quran.net/afs/018.mp3',
         ),
         AudioReciterOption(
           id: 'kahf_muaiqly_online',
           reciterName: 'الكهف — ماهر المعيقلي',
           title: 'سورة الكهف - ماهر المعيقلي',
-          source: 'https://cdn.mp3quran.net/audio/maher-muaiqly/r3/018.mp3',
+          source: 'https://server12.mp3quran.net/maher/018.mp3',
+        ),
+        AudioReciterOption(
+          id: 'kahf_dosari_online',
+          reciterName: 'الكهف — ياسر الدوسري',
+          title: 'سورة الكهف - ياسر الدوسري',
+          source: 'https://server11.mp3quran.net/yasser/018.mp3',
+        ),
+        AudioReciterOption(
+          id: 'kahf_ghamdi_online',
+          reciterName: 'الكهف — سعد الغامدي',
+          title: 'سورة الكهف - سعد الغامدي',
+          source: 'https://server7.mp3quran.net/s_gmd/018.mp3',
+        ),
+        AudioReciterOption(
+          id: 'kahf_qatami_online',
+          reciterName: 'الكهف — ناصر القطامي',
+          title: 'سورة الكهف - ناصر القطامي',
+          source: 'https://server6.mp3quran.net/qtm/018.mp3',
+        ),
+        AudioReciterOption(
+          id: 'kahf_ajmi_online',
+          reciterName: 'الكهف — أحمد العجمي',
+          title: 'سورة الكهف - أحمد العجمي',
+          source: 'https://server10.mp3quran.net/ajm/128/018.mp3',
+        ),
+        AudioReciterOption(
+          id: 'kahf_husary_online',
+          reciterName: 'الكهف — الحصري',
+          title: 'سورة الكهف - محمود خليل الحصري',
+          source: 'https://server13.mp3quran.net/husr/018.mp3',
+        ),
+        AudioReciterOption(
+          id: 'kahf_abkar_online',
+          reciterName: 'الكهف — إدريس أبكر',
+          title: 'سورة الكهف - إدريس أبكر',
+          source: 'https://server6.mp3quran.net/abkr/018.mp3',
         ),
         AudioReciterOption(
           id: 'dukhan_afasy_online',
           reciterName: 'الدخان — مشاري العفاسي',
           title: 'سورة الدخان - مشاري العفاسي',
-          source: 'https://cdn.mp3quran.net/audio/mishary-alafasy/r1/044.mp3',
-        ),
-        AudioReciterOption(
-          id: 'dukhan_dosari_online',
-          reciterName: 'الدخان — ياسر الدوسري',
-          title: 'سورة الدخان - ياسر الدوسري',
-          source: 'https://cdn.mp3quran.net/audio/yasser-dosari/r1/044.mp3',
+          source: 'https://server8.mp3quran.net/afs/044.mp3',
         ),
         AudioReciterOption(
           id: 'dukhan_muaiqly_online',
           reciterName: 'الدخان — ماهر المعيقلي',
           title: 'سورة الدخان - ماهر المعيقلي',
-          source: 'https://cdn.mp3quran.net/audio/maher-muaiqly/r3/044.mp3',
+          source: 'https://server12.mp3quran.net/maher/044.mp3',
+        ),
+        AudioReciterOption(
+          id: 'dukhan_dosari_online',
+          reciterName: 'الدخان — ياسر الدوسري',
+          title: 'سورة الدخان - ياسر الدوسري',
+          source: 'https://server11.mp3quran.net/yasser/044.mp3',
+        ),
+        AudioReciterOption(
+          id: 'dukhan_ghamdi_online',
+          reciterName: 'الدخان — سعد الغامدي',
+          title: 'سورة الدخان - سعد الغامدي',
+          source: 'https://server7.mp3quran.net/s_gmd/044.mp3',
+        ),
+        AudioReciterOption(
+          id: 'dukhan_minshawi_online',
+          reciterName: 'الدخان — المنشاوي',
+          title: 'سورة الدخان - المنشاوي',
+          source: 'https://server10.mp3quran.net/minsh/044.mp3',
         ),
         AudioReciterOption(
           id: 'mulk_afasy_online',
           reciterName: 'تبارك (الملك) — العفاسي',
           title: 'سورة تبارك (الملك) - مشاري العفاسي',
-          source: 'https://cdn.mp3quran.net/audio/mishary-alafasy/r1/067.mp3',
-        ),
-        AudioReciterOption(
-          id: 'mulk_dosari_online',
-          reciterName: 'تبارك (الملك) — الدوسري',
-          title: 'سورة تبارك (الملك) - ياسر الدوسري',
-          source: 'https://cdn.mp3quran.net/audio/yasser-dosari/r1/067.mp3',
+          source: 'https://server8.mp3quran.net/afs/067.mp3',
         ),
         AudioReciterOption(
           id: 'mulk_muaiqly_online',
           reciterName: 'تبارك (الملك) — المعيقلي',
           title: 'سورة تبارك (الملك) - ماهر المعيقلي',
-          source: 'https://cdn.mp3quran.net/audio/maher-muaiqly/r3/067.mp3',
+          source: 'https://server12.mp3quran.net/maher/067.mp3',
+        ),
+        AudioReciterOption(
+          id: 'mulk_dosari_online',
+          reciterName: 'تبارك (الملك) — الدوسري',
+          title: 'سورة تبارك (الملك) - ياسر الدوسري',
+          source: 'https://server11.mp3quran.net/yasser/067.mp3',
+        ),
+        AudioReciterOption(
+          id: 'mulk_ghamdi_online',
+          reciterName: 'تبارك (الملك) — الغامدي',
+          title: 'سورة تبارك (الملك) - سعد الغامدي',
+          source: 'https://server7.mp3quran.net/s_gmd/067.mp3',
+        ),
+        AudioReciterOption(
+          id: 'mulk_minshawi_online',
+          reciterName: 'تبارك (الملك) — المنشاوي',
+          title: 'سورة تبارك (الملك) - المنشاوي',
+          source: 'https://server10.mp3quran.net/minsh/067.mp3',
         ),
       ],
     ),
@@ -321,18 +433,16 @@ class _AdhkarTabState extends State<AdhkarTab> {
       audioTitle: 'أذكار بعد الصلاة',
       audioOptions: [
         AudioReciterOption(
-          id: 'after_prayer_1',
-          reciterName: 'حصن المسلم — بعد السلام',
-          title: 'الأذكار بعد السلام من الصلاة',
-          source:
-              'https://www.hisnmuslim.com/audio/ar/ar_7esn_AlMoslem_by_Doors_026.mp3',
+          id: 'after_prayer_kursi',
+          reciterName: 'آية الكرسي — حصن المسلم',
+          title: 'آية الكرسي بعد الصلاة',
+          source: 'https://www.hisnmuslim.com/audio/ar/75.mp3',
         ),
         AudioReciterOption(
-          id: 'after_prayer_2',
-          reciterName: 'حصن المسلم — الصلاة على النبي',
-          title: 'الصلاة على النبي بعد التشهد',
-          source:
-              'https://www.hisnmuslim.com/audio/ar/ar_7esn_AlMoslem_by_Doors_024.mp3',
+          id: 'after_prayer_ikhlas',
+          reciterName: 'المعوذات — العفاسي',
+          title: 'الإخلاص بعد الصلاة',
+          source: 'https://server8.mp3quran.net/afs/112.mp3',
         ),
       ],
     ),
@@ -344,11 +454,16 @@ class _AdhkarTabState extends State<AdhkarTab> {
       audioTitle: 'دعاء الاستخارة',
       audioOptions: [
         AudioReciterOption(
-          id: 'istikhara_1',
-          reciterName: 'حصن المسلم — دعاء الاستخارة',
-          title: 'دعاء صلاة الاستخارة',
-          source:
-              'https://www.hisnmuslim.com/audio/ar/ar_7esn_AlMoslem_by_Doors_027.mp3',
+          id: 'istikhara_hamm',
+          reciterName: 'حصن المسلم — دعاء الفرج',
+          title: 'دعاء الكرب والهم',
+          source: 'https://www.hisnmuslim.com/audio/ar/121.mp3',
+        ),
+        AudioReciterOption(
+          id: 'istikhara_fatiha',
+          reciterName: 'الفاتحة — العفاسي',
+          title: 'سورة الفاتحة',
+          source: 'https://server8.mp3quran.net/afs/001.mp3',
         ),
       ],
     ),
@@ -360,18 +475,16 @@ class _AdhkarTabState extends State<AdhkarTab> {
       audioTitle: 'دعاء السفر',
       audioOptions: [
         AudioReciterOption(
-          id: 'travel_1',
-          reciterName: 'حصن المسلم — دعاء السفر',
-          title: 'دعاء السفر',
-          source:
-              'https://www.hisnmuslim.com/audio/ar/ar_7esn_AlMoslem_by_Doors_097.mp3',
+          id: 'travel_exit',
+          reciterName: 'حصن المسلم — الخروج من المنزل',
+          title: 'دعاء الخروج من المنزل',
+          source: 'https://www.hisnmuslim.com/audio/ar/16.mp3',
         ),
         AudioReciterOption(
-          id: 'travel_2',
-          reciterName: 'حصن المسلم — التكبير في السفر',
-          title: 'التكبير والتسبيح في السفر',
-          source:
-              'https://www.hisnmuslim.com/audio/ar/ar_7esn_AlMoslem_by_Doors_103.mp3',
+          id: 'travel_kursi',
+          reciterName: 'آية الكرسي — حصن المسلم',
+          title: 'آية الكرسي للحفظ في السفر',
+          source: 'https://www.hisnmuslim.com/audio/ar/75.mp3',
         ),
       ],
     ),
@@ -383,18 +496,16 @@ class _AdhkarTabState extends State<AdhkarTab> {
       audioTitle: 'الورد والذكر',
       audioOptions: [
         AudioReciterOption(
-          id: 'wird_1',
-          reciterName: 'الاستغفار والتوبة',
-          title: 'الاستغفار والتوبة',
-          source:
-              'https://www.hisnmuslim.com/audio/ar/ar_7esn_AlMoslem_by_Doors_130.mp3',
+          id: 'wird_istighfar',
+          reciterName: 'سيد الاستغفار — حصن المسلم',
+          title: 'سيد الاستغفار',
+          source: 'https://www.hisnmuslim.com/audio/ar/79.mp3',
         ),
         AudioReciterOption(
-          id: 'wird_2',
-          reciterName: 'فضل الصلاة على النبي',
-          title: 'فضل الصلاة على النبي ﷺ',
-          source:
-              'https://www.hisnmuslim.com/audio/ar/ar_7esn_AlMoslem_by_Doors_108.mp3',
+          id: 'wird_tarateel',
+          reciterName: 'تراتيل قصيرة',
+          title: 'تراتيل قرآنية',
+          source: 'https://qurango.net/radio/tarateel',
         ),
       ],
     ),
@@ -621,11 +732,21 @@ class _AdhkarTabState extends State<AdhkarTab> {
         final key = _keyForCategory(item.category);
         if (key.isEmpty || !entriesMap.containsKey(key)) continue;
 
+        final cachedSurahText = item.id == 'jf_kahf_full'
+            ? prefs.getString('${_cachedSurahPrefix}18')
+            : item.id == 'jf_dukhan_full'
+                ? prefs.getString('${_cachedSurahPrefix}44')
+                : item.id == 'jf_mulk'
+                    ? prefs.getString('${_cachedSurahPrefix}67')
+                    : null;
+
         entriesMap[key]!.add(
           AdhkarEntryRecord(
             id: item.id,
             fileKey: key,
-            text: item.text,
+            text: (cachedSurahText != null && cachedSurahText.trim().isNotEmpty)
+                ? cachedSurahText
+                : item.text,
             count: item.count,
             reward: item.reward,
           ),
@@ -819,7 +940,6 @@ class _AdhkarTabState extends State<AdhkarTab> {
       jsonEncode(_selectedReciterIdByFileKey),
     );
   }
-
   Future<void> _stopAudio() async {
     _audioPlayReqToken++;
     await NotificationService.stopAudioTrack();
@@ -1132,46 +1252,94 @@ class _AdhkarTabState extends State<AdhkarTab> {
     );
   }
 
+  Future<String> _fetchSurahTextFromApis(
+    int surahNumber,
+    String surahTitle,
+  ) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    try {
+      // المصدر الأول: api.alquran.cloud
+      try {
+        final uri = Uri.parse(
+          'https://api.alquran.cloud/v1/surah/$surahNumber/quran-simple',
+        );
+        final req = await client.getUrl(uri);
+        final resp = await req.close().timeout(const Duration(seconds: 12));
+        if (resp.statusCode >= 200 && resp.statusCode < 300) {
+          final raw = await resp.transform(utf8.decoder).join();
+          final decoded = jsonDecode(raw);
+          final ayahs = decoded['data']?['ayahs'];
+          if (ayahs is List && ayahs.isNotEmpty) {
+            final buffer = StringBuffer(
+              '$surahTitle كاملة:\nبِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ\n\n﴿',
+            );
+            for (int i = 0; i < ayahs.length; i++) {
+              final item = ayahs[i];
+              var txt = (item['text'] ?? '').toString().trim();
+              final num = (item['numberInSurah'] ?? (i + 1)).toString();
+              if (i == 0 && surahNumber != 1) {
+                txt = txt
+                    .replaceFirst('بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ ', '')
+                    .replaceFirst('بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ ', '')
+                    .trim();
+              }
+              if (i > 0) buffer.write('\n');
+              buffer.write('$txt ($num)');
+            }
+            buffer.write('﴾');
+            return buffer.toString();
+          }
+        }
+      } catch (_) {}
+
+      // المصدر الاحتياطي: api.quran.com بالرسم العثماني
+      final qUri = Uri.parse(
+        'https://api.quran.com/api/v4/verses/by_chapter/$surahNumber?fields=text_uthmani&per_page=300',
+      );
+      final qReq = await client.getUrl(qUri);
+      final qResp = await qReq.close().timeout(const Duration(seconds: 12));
+      if (qResp.statusCode < 200 || qResp.statusCode >= 300) {
+        throw HttpException('HTTP ${qResp.statusCode}');
+      }
+      final qRaw = await qResp.transform(utf8.decoder).join();
+      final qDecoded = jsonDecode(qRaw);
+      final verses = qDecoded['verses'];
+      if (verses is! List || verses.isEmpty) {
+        throw const FormatException('بيانات السورة غير مكتملة');
+      }
+      final buffer = StringBuffer(
+        '$surahTitle كاملة:\nبِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ\n\n﴿',
+      );
+      for (int i = 0; i < verses.length; i++) {
+        final item = verses[i];
+        final txt = (item['text_uthmani'] ?? '').toString().trim();
+        final verseKey = (item['verse_key'] ?? '').toString();
+        final num = verseKey.contains(':')
+            ? verseKey.split(':').last
+            : (i + 1).toString();
+        if (i > 0) buffer.write('\n');
+        buffer.write('$txt ($num)');
+      }
+      buffer.write('﴾');
+      return buffer.toString();
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<void> _refreshFridaySurahFromNet(
     AdhkarTextFileSpec spec,
     AdhkarEntryRecord entry,
     int surahNumber,
     String surahTitle,
   ) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
     try {
-      final uri = Uri.parse(
-        'https://api.alquran.cloud/v1/surah/$surahNumber/quran-simple',
-      );
-      final req = await client.getUrl(uri);
-      final resp = await req.close().timeout(const Duration(seconds: 12));
-      if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        throw HttpException('HTTP ${resp.statusCode}');
-      }
-      final raw = await resp.transform(utf8.decoder).join();
-      final decoded = jsonDecode(raw);
-      final ayahs = decoded['data']?['ayahs'];
-      if (ayahs is! List || ayahs.isEmpty) {
-        throw const FormatException('بيانات السورة غير مكتملة');
-      }
-      final buffer = StringBuffer('$surahTitle كاملة:\nبِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ\n\n﴿');
-      for (int i = 0; i < ayahs.length; i++) {
-        final item = ayahs[i];
-        var txt = (item['text'] ?? '').toString().trim();
-        final num = (item['numberInSurah'] ?? (i + 1)).toString();
-        if (i == 0 && surahNumber != 1) {
-          txt = txt
-              .replaceFirst('بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ ', '')
-              .replaceFirst('بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ ', '')
-              .trim();
-        }
-        if (i > 0) buffer.write('\n');
-        buffer.write('$txt ($num)');
-      }
-      buffer.write('﴾');
-      final freshText = buffer.toString();
+      final freshText = await _fetchSurahTextFromApis(surahNumber, surahTitle);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('$_cachedSurahPrefix$surahNumber', freshText);
 
-      final list = List<AdhkarEntryRecord>.from(_entriesByFileKey[spec.key] ?? const []);
+      final list =
+          List<AdhkarEntryRecord>.from(_entriesByFileKey[spec.key] ?? const []);
       final idx = list.indexWhere((e) => e.id == entry.id);
       if (idx != -1 && mounted) {
         setState(() {
@@ -1181,7 +1349,7 @@ class _AdhkarTabState extends State<AdhkarTab> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'تم تحديث نص $surahTitle بدقة من الإنترنت.',
+              'تم تحديث وحفظ نص $surahTitle بدقة من الإنترنت.',
               style: TextStyle(fontFamily: _activeFont),
             ),
           ),
@@ -1192,13 +1360,11 @@ class _AdhkarTabState extends State<AdhkarTab> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'تعذر تحديث النص من الإنترنت، يتم عرض النص المحفوظ الموثّق محلياً.',
+            'تعذر التحديث من الإنترنت، يتم عرض النص المحفوظ الموثّق محلياً.',
             style: TextStyle(fontFamily: _activeFont),
           ),
         ),
       );
-    } finally {
-      client.close(force: true);
     }
   }
 
@@ -1234,7 +1400,8 @@ class _AdhkarTabState extends State<AdhkarTab> {
             itemBuilder: (_, i) {
               if (i == _allSpecs.length) {
                 return ActionChip(
-                  avatar: Icon(Icons.add_circle_outline_rounded, size: 17, color: primary),
+                  avatar: Icon(Icons.add_circle_outline_rounded,
+                      size: 17, color: primary),
                   label: Text(
                     'قسم جديد',
                     style: TextStyle(
@@ -1550,7 +1717,7 @@ class _AdhkarTabState extends State<AdhkarTab> {
                                                 item.id == 'jf_dukhan_full' ||
                                                 item.id == 'jf_mulk')) ...[
                                           IconButton(
-                                            tooltip: 'استماع وتحديث من الإنترنت',
+                                            tooltip: 'استماع للسورة من الإنترنت',
                                             icon: Icon(
                                               Icons.headphones_rounded,
                                               size: 19,
