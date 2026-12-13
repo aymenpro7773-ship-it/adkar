@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/adhkar/wird_items.dart';
@@ -14,15 +15,18 @@ import '../../theme/app_theme.dart';
 class NotificationConfigState {
   final bool notifEnabled;
   final int intervalMinutes; // من 5 دقائق ومضاعفاتها
-  final int shapeIndex; // 0..4 (دائري، أسطواني، مربع مزخرف، منسدل، نازل بخيط)
+  final int shapeIndex; // 0..4 (دائري، أسطواني، مربع مزخرف، دائرة تفاعلية، نازل بخيط)
   final String placement; // أعلى الشاشة | وسط الشاشة | أسفل الشاشة
   final String sideAlignment; // يمين | وسط | يسار
   final String colorName; // ذهبي | زمردي | فيروزي | كحلي
   final String iconShapeName; // هلال | نجمة | مسبحة | جرس | مسجد
-  final String alertFontFamily; // Amiri | Cairo | Tajawal | Almarai
+  final String alertFontFamily; // Amiri | Cairo | Tajawal | Almarai | Readex Pro | Noto Naskh Arabic
   final double notifSizeScale; // 0.55 .. 1.0
   final bool notifDecoration; // زخرفة الإشعار
+  final int borderLineStyle; // 0 مفرد | 1 خط مزدوج | 2 خط بارز
   final bool progressiveHighlightEnabled; // التلوين التدريجي الجمالي للنص
+  final int highlightColorValue; // 0 تلقائي أو لون محدد
+  final int highlightSpeedMs; // 100 .. 450 مللي ثانية لكل كلمة
   final int templateColorValue;
   final int textColorValue;
   final int iconColorValue;
@@ -47,10 +51,13 @@ class NotificationConfigState {
     this.sideAlignment = 'وسط',
     this.colorName = 'ذهبي',
     this.iconShapeName = 'هلال',
-    this.alertFontFamily = 'Amiri',
-    this.notifSizeScale = 0.72,
+    this.alertFontFamily = 'Cairo',
+    this.notifSizeScale = 0.80,
     this.notifDecoration = true,
+    this.borderLineStyle = 1,
     this.progressiveHighlightEnabled = true,
+    this.highlightColorValue = 0xFFE11D48,
+    this.highlightSpeedMs = 220,
     this.templateColorValue = 0xFFFFFFFF,
     this.textColorValue = 0xFF0A192F,
     this.iconColorValue = 0xFF14B8A6,
@@ -60,7 +67,7 @@ class NotificationConfigState {
     this.wirdDisplaySeconds = 12,
     this.wirdTargetCount = 100,
     this.wirdRemainingCount = 100,
-    this.wirdSnoozeMinutes = 30,
+    this.wirdSnoozeMinutes = 60,
     this.selectedWirdText =
         'سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ',
     this.customWirds = const [],
@@ -78,7 +85,10 @@ class NotificationConfigState {
     String? alertFontFamily,
     double? notifSizeScale,
     bool? notifDecoration,
+    int? borderLineStyle,
     bool? progressiveHighlightEnabled,
+    int? highlightColorValue,
+    int? highlightSpeedMs,
     int? templateColorValue,
     int? textColorValue,
     int? iconColorValue,
@@ -109,8 +119,12 @@ class NotificationConfigState {
       alertFontFamily: alertFontFamily ?? this.alertFontFamily,
       notifSizeScale: (notifSizeScale ?? this.notifSizeScale).clamp(0.55, 1.0),
       notifDecoration: notifDecoration ?? this.notifDecoration,
+      borderLineStyle: (borderLineStyle ?? this.borderLineStyle).clamp(0, 2),
       progressiveHighlightEnabled:
           progressiveHighlightEnabled ?? this.progressiveHighlightEnabled,
+      highlightColorValue: highlightColorValue ?? this.highlightColorValue,
+      highlightSpeedMs:
+          (highlightSpeedMs ?? this.highlightSpeedMs).clamp(100, 450),
       templateColorValue: templateColorValue ?? this.templateColorValue,
       textColorValue: textColorValue ?? this.textColorValue,
       iconColorValue: iconColorValue ?? this.iconColorValue,
@@ -191,11 +205,17 @@ class _NotificationTabState extends State<NotificationTab> {
   ];
 
   static const List<String> _fiveShapes = [
-    '1. دائري عائم أنيق',
-    '2. أسطواني مدمج',
+    '1. كبسولة عائمة أنيقة',
+    '2. بطاقة ناعمة مدمجة',
     '3. مربع مزخرف بإطار',
-    '4. منسدل من أعلى الشاشة',
-    '5. نازل بخيط متدلٍّ',
+    '4. دائرة أنيقة تفاعلية',
+    '5. نازل بخيط متأرجح',
+  ];
+
+  static const List<String> _borderLineStyles = [
+    'خط مفرد ناعم',
+    'خط مزدوج مزخرف',
+    'خط بارز متوهج',
   ];
 
   static const List<String> _colorOptions = [
@@ -226,10 +246,12 @@ class _NotificationTabState extends State<NotificationTab> {
   ];
 
   static const List<String> _alertFontOptions = [
-    'Amiri',
     'Cairo',
+    'Amiri',
     'Tajawal',
     'Almarai',
+    'Readex Pro',
+    'Noto Naskh Arabic',
   ];
 
   static const List<int> _templateSwatches = [
@@ -256,25 +278,35 @@ class _NotificationTabState extends State<NotificationTab> {
     0xFFE11D48,
   ];
 
+  // 0 يعني تلقائي متناوب من المجموعة
+  static const List<int> _highlightSwatches = [
+    0,
+    0xFFE11D48,
+    0xFF0D9488,
+    0xFFD97706,
+    0xFF2563EB,
+    0xFF7C3AED,
+    0xFF059669,
+  ];
+
   static const List<int> _snoozeOptions = [30, 60];
 
   static const List<String> _adhanAudioCandidates = [
+    AdhanAudioRegistry.adhanPlayerSourcePath,
     'audio/adhan.mp3',
     'audio/adhan_makkah.mp3',
     'audio/adhan_madinah.mp3',
-    'audio/adhan_afasy.mp3',
-    'audio/azan.mp3',
   ];
 
   final AudioPlayer _adhanAudioPlayer = AudioPlayer();
   StreamSubscription<WirdCountdownState>? _wirdSub;
   Timer? _previewHighlightTimer;
-  int _previewCharCount = 0;
+  int _previewWordCount = 0;
 
   bool _adhanEnabled = true;
   bool _adhanAudioEnabled = true;
   bool _playingAdhanAudio = false;
-  String _activeAdhanSourceLabel = 'audio/adhan.mp3';
+  String _activeAdhanSourceLabel = AdhanAudioRegistry.adhanAssetPath;
   Set<String> _disabledPrayers = <String>{};
   Map<String, TimeOfDay> _prayers = Map<String, TimeOfDay>.from(
       AzkariHubService.defaultPrayerTimesForToday());
@@ -282,7 +314,6 @@ class _NotificationTabState extends State<NotificationTab> {
   @override
   void initState() {
     super.initState();
-    // لا يتم إطلاق أي إشعار عند فتح التبويب
     _loadSavedStateSilently();
     _startPreviewHighlightLoop();
     _adhanAudioPlayer.onPlayerComplete.listen((_) {
@@ -303,27 +334,29 @@ class _NotificationTabState extends State<NotificationTab> {
 
   void _startPreviewHighlightLoop() {
     _previewHighlightTimer?.cancel();
-    _previewCharCount = 0;
+    _previewWordCount = 0;
     if (!widget.config.progressiveHighlightEnabled) {
-      if (mounted) setState(() => _previewCharCount = 0);
+      if (mounted) setState(() => _previewWordCount = 0);
       return;
     }
-    final txtLen = widget.config.selectedWirdText.length.clamp(1, 200);
+    final words = RegExp(r'\S+').allMatches(widget.config.selectedWirdText).toList();
+    final totalWords = words.length.clamp(1, 120);
+    final ms = widget.config.highlightSpeedMs.clamp(100, 450);
+
     int step = 0;
-    _previewHighlightTimer =
-        Timer.periodic(const Duration(milliseconds: 95), (timer) {
+    _previewHighlightTimer = Timer.periodic(Duration(milliseconds: ms), (timer) {
       if (!mounted || !widget.config.progressiveHighlightEnabled) {
         timer.cancel();
         return;
       }
       step++;
-      if (step <= txtLen) {
-        setState(() => _previewCharCount = step);
-      } else if (step <= txtLen + 7) {
-        // تثبيت التلوين لحظة وجيزة بعد الاكتمال قبل العودة للون الأصلي
+      if (step <= totalWords) {
+        setState(() => _previewWordCount = step);
+      } else if (step <= totalWords + 3) {
+        // تثبيت لحظي عند اكتمال التلوين
       } else {
         timer.cancel();
-        setState(() => _previewCharCount = 0);
+        setState(() => _previewWordCount = 0);
       }
     });
   }
@@ -333,7 +366,10 @@ class _NotificationTabState extends State<NotificationTab> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.config.progressiveHighlightEnabled !=
             widget.config.progressiveHighlightEnabled ||
-        oldWidget.config.selectedWirdText != widget.config.selectedWirdText) {
+        oldWidget.config.selectedWirdText != widget.config.selectedWirdText ||
+        oldWidget.config.highlightSpeedMs != widget.config.highlightSpeedMs ||
+        oldWidget.config.highlightColorValue !=
+            widget.config.highlightColorValue) {
       _startPreviewHighlightLoop();
     }
   }
@@ -345,6 +381,38 @@ class _NotificationTabState extends State<NotificationTab> {
     _adhanAudioPlayer.stop();
     _adhanAudioPlayer.dispose();
     super.dispose();
+  }
+
+  TextStyle _resolveAlertTextStyle(
+    String fontName, {
+    required double fontSize,
+    required Color color,
+  }) {
+    if (fontName == 'Readex Pro' || fontName == 'Noto Naskh Arabic') {
+      try {
+        return GoogleFonts.getFont(
+          fontName,
+          fontSize: fontSize,
+          height: 1.4,
+          fontWeight: FontWeight.w700,
+          color: color,
+        );
+      } catch (_) {}
+    }
+    return AppTheme.resolveFontStyle(
+      fontName,
+      fontSize: fontSize,
+      height: 1.4,
+      fontWeight: FontWeight.w700,
+      color: color,
+    );
+  }
+
+  String _speedLabel(int ms) {
+    if (ms <= 150) return 'سريع جداً';
+    if (ms <= 220) return 'سريع';
+    if (ms <= 310) return 'متوسط';
+    return 'بطيء هادئ';
   }
 
   OverlayAnchorPosition _mapPlacementToAnchor(String placement) {
@@ -364,6 +432,9 @@ class _NotificationTabState extends State<NotificationTab> {
   ) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt('highlightColorValue', state.highlightColorValue);
+      await prefs.setInt('highlightSpeedMs', state.highlightSpeedMs);
+      await prefs.setInt('borderLineStyle', state.borderLineStyle);
       if (state.wirdOrder.isNotEmpty) {
         await prefs.setString(
           'wird_custom_order_v1',
@@ -455,9 +526,15 @@ class _NotificationTabState extends State<NotificationTab> {
                     .clamp(0.55, 1.0),
             notifDecoration:
                 (decoded['notifDecoration'] as bool?) ?? loaded.notifDecoration,
+            borderLineStyle:
+                (decoded['borderLineStyle'] as int?) ?? loaded.borderLineStyle,
             progressiveHighlightEnabled:
                 (decoded['progressiveHighlightEnabled'] as bool?) ??
                     loaded.progressiveHighlightEnabled,
+            highlightColorValue: (decoded['highlightColorValue'] as int?) ??
+                loaded.highlightColorValue,
+            highlightSpeedMs:
+                (decoded['highlightSpeedMs'] as int?) ?? loaded.highlightSpeedMs,
             templateColorValue:
                 (decoded['templateColorValue'] as int?) ??
                     loaded.templateColorValue,
@@ -514,6 +591,9 @@ class _NotificationTabState extends State<NotificationTab> {
     widget.onConfigChanged(normalized);
 
     final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('highlightColorValue', normalized.highlightColorValue);
+    await prefs.setInt('highlightSpeedMs', normalized.highlightSpeedMs);
+    await prefs.setInt('borderLineStyle', normalized.borderLineStyle);
     await prefs.setString(
       _storageKey,
       jsonEncode({
@@ -527,7 +607,10 @@ class _NotificationTabState extends State<NotificationTab> {
         'alertFontFamily': normalized.alertFontFamily,
         'notifSizeScale': normalized.notifSizeScale,
         'notifDecoration': normalized.notifDecoration,
+        'borderLineStyle': normalized.borderLineStyle,
         'progressiveHighlightEnabled': normalized.progressiveHighlightEnabled,
+        'highlightColorValue': normalized.highlightColorValue,
+        'highlightSpeedMs': normalized.highlightSpeedMs,
         'templateColorValue': normalized.templateColorValue,
         'textColorValue': normalized.textColorValue,
         'iconColorValue': normalized.iconColorValue,
@@ -552,7 +635,6 @@ class _NotificationTabState extends State<NotificationTab> {
   }
 
   Future<void> _onWirdTapDecrement(NotificationConfigState cfg) async {
-    // في الورد: بكل نقرة يتنقص العدد الذي اخترناه فقط دون إغلاق الورد تلقائياً
     final int currentRem = cfg.wirdRemainingCount > 0
         ? cfg.wirdRemainingCount
         : cfg.wirdTargetCount;
@@ -590,7 +672,6 @@ class _NotificationTabState extends State<NotificationTab> {
   }
 
   Future<void> _onTapDismissRegularNotification() async {
-    // في الإشعار العادي: بالنقرة يختفي
     try {
       NotificationService.dismissCurrentAlert();
       await NotificationService.hideOverlayCard();
@@ -726,28 +807,15 @@ class _NotificationTabState extends State<NotificationTab> {
       } catch (_) {}
     }
 
-    try {
-      await _adhanAudioPlayer.stop();
-      await _adhanAudioPlayer.play(
-        AssetSource(AdhanAudioRegistry.adhanPlayerSourcePath),
-      );
-      if (!mounted) return;
-      setState(() {
-        _playingAdhanAudio = true;
-        _activeAdhanSourceLabel =
-            'assets/${AdhanAudioRegistry.adhanPlayerSourcePath}';
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _playingAdhanAudio = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'لم يُعثر على ملف صوت الأذان داخل مجلد أوديو (assets/audio/)',
-          ),
+    if (!mounted) return;
+    setState(() => _playingAdhanAudio = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'لم يُعثر على ملف صوت الأذان داخل مجلد أوديو (assets/audio/)',
         ),
-      );
-    }
+      ),
+    );
   }
 
   @override
@@ -760,8 +828,7 @@ class _NotificationTabState extends State<NotificationTab> {
 
     final cfg = widget.config;
     final clampedScale = cfg.notifSizeScale.clamp(0.55, 1.0);
-    // حجم هذا المنزلق خاص بمعاينة الإشعار، ولا يغيّر أحجام عناصر الإعدادات.
-    final dynamicScale = clampedScale / 0.55;
+    final dynamicScale = clampedScale / 0.72;
     final effectiveFontScale = widget.appFontScale;
 
     final accent = cfg.colorName == 'زمردي'
@@ -801,8 +868,16 @@ class _NotificationTabState extends State<NotificationTab> {
     final Color templateColor = Color(cfg.templateColorValue);
     final Color inkColor = Color(cfg.textColorValue);
     final Color iconColor = Color(cfg.iconColorValue);
-    final int highlightEnd =
-        _previewCharCount.clamp(0, safeWird.length);
+    final Color activeHighlightColor = cfg.highlightColorValue == 0
+        ? const Color(0xFFE11D48)
+        : Color(cfg.highlightColorValue);
+
+    final wordMatches = RegExp(r'\S+').allMatches(safeWird).toList();
+    final int highlightEnd = (_previewWordCount <= 0 || wordMatches.isEmpty)
+        ? 0
+        : wordMatches[(_previewWordCount - 1).clamp(0, wordMatches.length - 1)]
+            .end
+            .clamp(0, safeWird.length);
     final String litPart = safeWird.substring(0, highlightEnd);
     final String restPart = safeWird.substring(highlightEnd);
 
@@ -833,14 +908,12 @@ class _NotificationTabState extends State<NotificationTab> {
       horizontalPreviewAlign = Alignment.centerLeft;
     }
 
+    final bool isInteractiveCircle = cfg.shapeIndex == 3;
     final BorderRadius shapeRadius = switch (cfg.shapeIndex.clamp(0, 4)) {
-      0 => BorderRadius.circular(28),
-      1 => BorderRadius.circular(32),
-      2 => BorderRadius.circular(14),
-      3 => const BorderRadius.vertical(
-          top: Radius.circular(6),
-          bottom: Radius.circular(22),
-        ),
+      0 => BorderRadius.circular(999),
+      1 => BorderRadius.circular(18),
+      2 => BorderRadius.circular(10),
+      3 => BorderRadius.circular(999),
       _ => BorderRadius.circular(20),
     };
 
@@ -881,6 +954,18 @@ class _NotificationTabState extends State<NotificationTab> {
                       ),
                     ),
                     InkWell(
+                      onTap: _startPreviewHighlightLoop,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(
+                          Icons.play_circle_outline_rounded,
+                          color: accent,
+                          size: 19 * effectiveFontScale.clamp(0.9, 1.5),
+                        ),
+                      ),
+                    ),
+                    InkWell(
                       onTap: _onTapDismissRegularNotification,
                       borderRadius: BorderRadius.circular(12),
                       child: Padding(
@@ -903,86 +988,169 @@ class _NotificationTabState extends State<NotificationTab> {
                       if (cfg.shapeIndex == 4) ...[
                         Container(
                           width: 2.5,
-                          height: 20,
-                          color: accent,
+                          height: 22,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [accent, iconColor],
+                            ),
+                          ),
                         ),
                         Container(
-                          width: 8,
-                          height: 8,
+                          width: 9,
+                          height: 9,
                           decoration: BoxDecoration(
-                            color: accent,
+                            color: iconColor,
                             shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 1.2),
                           ),
                         ),
                       ],
                       InkWell(
-                        onTap: _onTapDismissRegularNotification,
+                        onTap: _startPreviewHighlightLoop,
                         borderRadius: shapeRadius,
-                        child: Container(
-                          width: cfg.shapeIndex == 0
-                              ? 220 * dynamicScale.clamp(0.85, 1.2)
-                              : 300 * dynamicScale.clamp(0.85, 1.15),
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 14 * dynamicScale.clamp(0.85, 1.25),
-                            vertical: 11 * dynamicScale.clamp(0.85, 1.25),
-                          ),
-                          decoration: BoxDecoration(
-                            color: templateColor,
-                            borderRadius: shapeRadius,
-                            border: Border.all(
-                              color: accent,
-                              width: cfg.notifDecoration ? 2.0 : 1.0,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: accent.withOpacity(0.25),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 28,
-                                height: 28,
+                        child: isInteractiveCircle
+                            ? Container(
+                                width: (126 * dynamicScale).clamp(108.0, 154.0),
+                                height: (126 * dynamicScale).clamp(108.0, 154.0),
+                                padding: const EdgeInsets.all(10),
                                 decoration: BoxDecoration(
-                                  color: iconColor.withOpacity(0.16),
+                                  color: templateColor,
                                   shape: BoxShape.circle,
-                                ),
-                                child: Icon(
-                                  previewIconData,
-                                  color: iconColor,
-                                  size: 16,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: RichText(
-                                  textAlign: TextAlign.right,
-                                  text: TextSpan(
-                                    style: AppTheme.resolveFontStyle(
-                                      cfg.alertFontFamily,
-                                      fontSize: 13.5 * effectiveFontScale,
-                                      height: 1.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: inkColor,
+                                  border: Border.all(
+                                    color: accent,
+                                    width: cfg.borderLineStyle == 2 ? 2.8 : 2.0,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: accent.withOpacity(0.32),
+                                      blurRadius: 14,
+                                      offset: const Offset(0, 4),
                                     ),
+                                  ],
+                                ),
+                                child: Container(
+                                  decoration: cfg.borderLineStyle == 1
+                                      ? BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: accent.withOpacity(0.38),
+                                            width: 1.0,
+                                          ),
+                                        )
+                                      : null,
+                                  padding: const EdgeInsets.all(6),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
-                                      TextSpan(
-                                        text: litPart,
-                                        style: const TextStyle(
-                                          color: Color(0xFFEF4444),
+                                      CircleAvatar(
+                                        radius: 12,
+                                        backgroundColor: iconColor,
+                                        child: Icon(
+                                          previewIconData,
+                                          color: Colors.white,
+                                          size: 13,
                                         ),
                                       ),
-                                      TextSpan(text: restPart),
+                                      const SizedBox(height: 5),
+                                      Flexible(
+                                        child: RichText(
+                                          textAlign: TextAlign.center,
+                                          maxLines: 3,
+                                          overflow: TextOverflow.ellipsis,
+                                          text: TextSpan(
+                                            style: _resolveAlertTextStyle(
+                                              cfg.alertFontFamily,
+                                              fontSize: 11.5 * dynamicScale.clamp(0.85, 1.15),
+                                              color: inkColor,
+                                            ),
+                                            children: [
+                                              TextSpan(
+                                                text: litPart,
+                                                style: TextStyle(
+                                                  color: activeHighlightColor,
+                                                ),
+                                              ),
+                                              TextSpan(text: restPart),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
                                     ],
                                   ),
                                 ),
+                              )
+                            : Container(
+                                constraints: BoxConstraints(
+                                  maxWidth: 320 * dynamicScale.clamp(0.82, 1.15),
+                                ),
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 13 * dynamicScale.clamp(0.85, 1.15),
+                                  vertical: 7 * dynamicScale.clamp(0.85, 1.15),
+                                ),
+                                decoration: BoxDecoration(
+                                  color: templateColor,
+                                  borderRadius: shapeRadius,
+                                  border: Border.all(
+                                    color: accent,
+                                    width: cfg.borderLineStyle == 2
+                                        ? 2.6
+                                        : (cfg.notifDecoration ? 1.8 : 1.1),
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: accent.withOpacity(
+                                        cfg.borderLineStyle == 2 ? 0.40 : 0.22,
+                                      ),
+                                      blurRadius:
+                                          cfg.borderLineStyle == 2 ? 14 : 8,
+                                      offset: const Offset(0, 3),
+                                    ),
+                                  ],
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 24,
+                                      height: 24,
+                                      decoration: BoxDecoration(
+                                        color: iconColor,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Icon(
+                                        previewIconData,
+                                        color: Colors.white,
+                                        size: 13.5,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Flexible(
+                                      child: RichText(
+                                        textAlign: TextAlign.right,
+                                        text: TextSpan(
+                                          style: _resolveAlertTextStyle(
+                                            cfg.alertFontFamily,
+                                            fontSize: 13.5 *
+                                                dynamicScale.clamp(0.85, 1.18),
+                                            color: inkColor,
+                                          ),
+                                          children: [
+                                            TextSpan(
+                                              text: litPart,
+                                              style: TextStyle(
+                                                color: activeHighlightColor,
+                                              ),
+                                            ),
+                                            TextSpan(text: restPart),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ],
-                          ),
-                        ),
                       ),
                     ],
                   ),
@@ -1052,35 +1220,76 @@ class _NotificationTabState extends State<NotificationTab> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                _labeledBox(
-                  label: 'شكل الإشعار (5 أشكال)',
-                  bg: navyField,
-                  borderColor: Colors.white.withOpacity(0.14),
-                  fontScale: effectiveFontScale,
-                  child: DropdownButton<int>(
-                    value: cfg.shapeIndex.clamp(0, 4),
-                    isExpanded: true,
-                    underline: const SizedBox.shrink(),
-                    dropdownColor: navyField,
-                    style: TextStyle(
-                      fontFamily: widget.fontFamily,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14 * effectiveFontScale,
-                      color: textPrimary,
-                    ),
-                    items: List.generate(
-                      _fiveShapes.length,
-                      (i) => DropdownMenuItem<int>(
-                        value: i,
-                        child: Text(_fiveShapes[i]),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: _labeledBox(
+                        label: 'شكل الإشعار (5 أشكال)',
+                        bg: navyField,
+                        borderColor: Colors.white.withOpacity(0.14),
+                        fontScale: effectiveFontScale,
+                        child: DropdownButton<int>(
+                          value: cfg.shapeIndex.clamp(0, 4),
+                          isExpanded: true,
+                          underline: const SizedBox.shrink(),
+                          dropdownColor: navyField,
+                          style: TextStyle(
+                            fontFamily: widget.fontFamily,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13 * effectiveFontScale,
+                            color: textPrimary,
+                          ),
+                          items: List.generate(
+                            _fiveShapes.length,
+                            (i) => DropdownMenuItem<int>(
+                              value: i,
+                              child: Text(_fiveShapes[i]),
+                            ),
+                          ),
+                          onChanged: (v) {
+                            if (v != null) {
+                              _updateConfig(cfg.copyWith(shapeIndex: v));
+                            }
+                          },
+                        ),
                       ),
                     ),
-                    onChanged: (v) {
-                      if (v != null) {
-                        _updateConfig(cfg.copyWith(shapeIndex: v));
-                      }
-                    },
-                  ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 2,
+                      child: _labeledBox(
+                        label: 'خطوط الإطار',
+                        bg: navyField,
+                        borderColor: Colors.white.withOpacity(0.14),
+                        fontScale: effectiveFontScale,
+                        child: DropdownButton<int>(
+                          value: cfg.borderLineStyle.clamp(0, 2),
+                          isExpanded: true,
+                          underline: const SizedBox.shrink(),
+                          dropdownColor: navyField,
+                          style: TextStyle(
+                            fontFamily: widget.fontFamily,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12.5 * effectiveFontScale,
+                            color: textPrimary,
+                          ),
+                          items: List.generate(
+                            _borderLineStyles.length,
+                            (i) => DropdownMenuItem<int>(
+                              value: i,
+                              child: Text(_borderLineStyles[i]),
+                            ),
+                          ),
+                          onChanged: (v) {
+                            if (v != null) {
+                              _updateConfig(cfg.copyWith(borderLineStyle: v));
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 Row(
@@ -1256,7 +1465,7 @@ class _NotificationTabState extends State<NotificationTab> {
                                   value: f,
                                   child: Text(
                                     f,
-                                    style: AppTheme.resolveFontStyle(
+                                    style: _resolveAlertTextStyle(
                                       f,
                                       fontSize: 13 * effectiveFontScale,
                                       color: textPrimary,
@@ -1324,7 +1533,7 @@ class _NotificationTabState extends State<NotificationTab> {
                   contentPadding: EdgeInsets.zero,
                   activeColor: accent,
                   title: Text(
-                    'التلوين التدريجي الجمالي للنص',
+                    'التلوين التدريجي (كلمة بكلمة)',
                     style: TextStyle(
                       fontFamily: widget.fontFamily,
                       fontWeight: FontWeight.bold,
@@ -1333,7 +1542,7 @@ class _NotificationTabState extends State<NotificationTab> {
                     ),
                   ),
                   subtitle: Text(
-                    'يمر التلوين مرة واحدة ببطء ثم يعود إلى لونه الأصلي',
+                    'يمر التلوين كلمة بكلمة مرة واحدة ثم يعود للونه الأصلي',
                     style: TextStyle(
                       fontFamily: widget.fontFamily,
                       fontSize: 11.5 * effectiveFontScale,
@@ -1347,6 +1556,38 @@ class _NotificationTabState extends State<NotificationTab> {
                     );
                   },
                 ),
+                if (cfg.progressiveHighlightEnabled) ...[
+                  _swatchRow(
+                    label: 'لون التلوين',
+                    swatches: _highlightSwatches,
+                    selected: cfg.highlightColorValue,
+                    accent: accent,
+                    fontScale: effectiveFontScale,
+                    onPick: (c) =>
+                        _updateConfig(cfg.copyWith(highlightColorValue: c)),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'سرعة التلوين: ${_speedLabel(cfg.highlightSpeedMs)} (${cfg.highlightSpeedMs} ms/كلمة)',
+                    style: TextStyle(
+                      fontFamily: widget.fontFamily,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13 * effectiveFontScale,
+                      color: textPrimary,
+                    ),
+                  ),
+                  Slider(
+                    activeColor: accent,
+                    inactiveColor: Colors.white.withOpacity(0.16),
+                    value: cfg.highlightSpeedMs.clamp(100, 450).toDouble(),
+                    min: 100,
+                    max: 450,
+                    divisions: 7,
+                    onChanged: (v) => _updateConfig(
+                      cfg.copyWith(highlightSpeedMs: v.round()),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 6),
                 Text(
                   'مدة بقاء الإشعار على الشاشة: ${cfg.wirdDisplaySeconds} ثانية',
@@ -1439,7 +1680,7 @@ class _NotificationTabState extends State<NotificationTab> {
           ),
           const SizedBox(height: 14),
 
-          // ==================== إشعار الورد (عدّاد يتنقص بكل نقرة مع خيار لاحقاً وترتيب الأوراد) ====================
+          // ==================== إشعار الورد ====================
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -1477,7 +1718,6 @@ class _NotificationTabState extends State<NotificationTab> {
                 ),
                 const SizedBox(height: 6),
 
-                // اختيار العدد المستهدف للورد
                 _labeledBox(
                   label: 'العدد المختار للورد',
                   bg: navyField,
@@ -1513,7 +1753,6 @@ class _NotificationTabState extends State<NotificationTab> {
                 ),
                 const SizedBox(height: 10),
 
-                // مهلة زر "لاحقاً"
                 _labeledBox(
                   label: 'مهلة زر "لاحقاً" في إشعار الورد',
                   bg: navyField,
@@ -1522,7 +1761,7 @@ class _NotificationTabState extends State<NotificationTab> {
                   child: DropdownButton<int>(
                     value: _snoozeOptions.contains(cfg.wirdSnoozeMinutes)
                         ? cfg.wirdSnoozeMinutes
-                        : 30,
+                        : 60,
                     isExpanded: true,
                     underline: const SizedBox.shrink(),
                     dropdownColor: navyField,
@@ -1553,7 +1792,6 @@ class _NotificationTabState extends State<NotificationTab> {
                 ),
                 const SizedBox(height: 10),
 
-                // بطاقة النقر لإنقاص العدد مع شارة دائرية تتناقص بالضغط
                 InkWell(
                   onTap: () => _onWirdTapDecrement(cfg),
                   borderRadius: BorderRadius.circular(16),
@@ -2138,7 +2376,16 @@ class _NotificationTabState extends State<NotificationTab> {
                 height: 24,
                 margin: const EdgeInsets.only(right: 6),
                 decoration: BoxDecoration(
-                  color: Color(hex),
+                  color: hex == 0 ? Colors.transparent : Color(hex),
+                  gradient: hex == 0
+                      ? const LinearGradient(
+                          colors: [
+                            Color(0xFFE11D48),
+                            Color(0xFF0D9488),
+                            Color(0xFFD97706),
+                          ],
+                        )
+                      : null,
                   shape: BoxShape.circle,
                   border: Border.all(
                     color: selected == hex ? accent : Colors.white54,
@@ -2149,7 +2396,7 @@ class _NotificationTabState extends State<NotificationTab> {
                     ? Icon(
                         Icons.check,
                         size: 13,
-                        color: Color(hex).computeLuminance() > 0.5
+                        color: hex != 0 && Color(hex).computeLuminance() > 0.5
                             ? Colors.black
                             : Colors.white,
                       )
